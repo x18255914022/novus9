@@ -1,11 +1,62 @@
+import Phaser from 'phaser';
 import './styles.css';
 import type { FactionId, PlayerState } from '@novus/shared';
 import { request, setToken } from './api';
 import { detect } from './platform';
+import { MineScene } from './scenes/MineScene';
 import { store } from './store';
+import { formatTime } from './ui/format';
+import { renderHud, setNextChipWar } from './ui/hud';
 
 const platform = detect();
 platform.ready();
+
+let chipWarAt = Date.now() + 3600_000;
+let started = false;
+
+/**
+ * Phaser не выбирает рендерер сам, если canvas пришёл из разметки: CreateRenderer
+ * требует явный renderType. Берём WebGL, когда он есть, иначе Canvas — сцена
+ * рисуется процедурно и работает на обоих.
+ */
+function pickRenderType(): number {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return gl ? Phaser.WEBGL : Phaser.CANVAS;
+  } catch {
+    return Phaser.CANVAS;
+  }
+}
+
+function startGame(): void {
+  if (started) return;
+  started = true;
+  const ui = document.getElementById('ui')!;
+  ui.innerHTML = '';
+  const hud = document.createElement('div');
+  hud.className = 'hud-root';
+  ui.appendChild(hud);
+  store.subscribe(() => renderHud(hud));
+  renderHud(hud);
+  new Phaser.Game({
+    canvas: document.getElementById('stage') as HTMLCanvasElement,
+    type: pickRenderType(),
+    scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
+    backgroundColor: '#0b0f1a',
+    scene: [new MineScene(platform)]
+  });
+  window.setInterval(() => {
+    const timer = document.getElementById('chipwar-timer');
+    if (timer) timer.textContent = formatTime(chipWarAt - Date.now());
+  }, 1000);
+  void request<{ nextChipWarAt: number }>('GET', '/api/season')
+    .then((data) => {
+      chipWarAt = data.nextChipWarAt;
+      setNextChipWar(data.nextChipWarAt);
+    })
+    .catch(() => {});
+}
 
 async function boot(): Promise<void> {
   const ui = document.getElementById('ui')!;
@@ -15,13 +66,13 @@ async function boot(): Promise<void> {
     vkParams: platform.vkParams,
     devUid: platform.devUid
   };
-  // Сервер отвечает 400 «faction required», когда игрок ещё не выбрал фракцию.
-  // Любая другая ошибка входа (подпись, сеть) — не повод показывать выбор фракции:
-  // игрок выбрал бы фракцию, а вход всё равно не прошёл бы.
+  // Логика входа из Task 11 сохраняется: выбор фракции показывается только на
+  // «faction required», любая другая ошибка входа ведёт на экран ошибки.
   const failure = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', payload)
     .then((data) => {
       setToken(data.token);
       store.setPlayer(data.player);
+      startGame();
       return null;
     })
     .catch((error: Error) => error.message);
@@ -58,6 +109,7 @@ async function boot(): Promise<void> {
         });
         setToken(data.token);
         store.setPlayer(data.player);
+        startGame();
       } catch (error) {
         console.error('auth failed:', error);
         ui.querySelector('#auth-error')!.textContent = 'Не удалось войти. Попробуйте ещё раз.';
