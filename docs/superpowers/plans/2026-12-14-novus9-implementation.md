@@ -214,6 +214,8 @@ export const ENHANCER_RARE_PER_LEVEL = 0.02;
 export const ENHANCER_AUTOTAP_PER_LEVEL = 1;
 export const ENHANCER_RESONANCE_PER_LEVEL = 0.03;
 export const MAX_ENHANCER_LEVEL = 5;
+/** Уровень бура, с которого открывается слот: индекс = номер слота. */
+export const SLOT_UNLOCK_DRILL = [0, 3, 5];
 
 export const STRUCTURES: StructureId[] = ['storage', 'reactor', 'comm', 'teleport'];
 export const STRUCTURE_COLOR: Record<StructureId, BaseColor> = {
@@ -1117,16 +1119,15 @@ import {
   PROCESS_BASE_CHANCE,
   PROCESS_BATCH,
   PROCESS_CHANCE_PER_LEVEL,
-  PROCESS_RARE_CHANCE
+  PROCESS_RARE_CHANCE,
+  SLOT_UNLOCK_DRILL
 } from '../config';
 import type { Rng } from '../rng';
 import type { Enhancer, EnhancerType, OreColor, OreLevel, PlayerState } from '../types';
 import { oreKey } from './mining';
 
 export function slotCount(state: PlayerState): number {
-  if (state.drill >= 5) return 3;
-  if (state.drill >= 3) return 2;
-  return 1;
+  return SLOT_UNLOCK_DRILL.filter((drill) => state.drill >= drill).length;
 }
 
 export function processChance(level: OreLevel, color: OreColor): number {
@@ -2635,11 +2636,20 @@ function setup() {
 }
 
 describe('чип-война и сезон', () => {
-  it('ЧВ переносит котёл в сезонный зачёт и обнуляет котёл', () => {
+  it('до первой ЧВ котёл не переносится', () => {
     const { db, clock } = setup();
+    start(db, clock());
+    addToPot(db, 'crystal', 100);
+    expect(runChipWar(db, clock()).ran).toBe(false);
+    expect(read(db).find((f) => f.id === 'crystal')?.pot).toBe(100);
+  });
+
+  it('ЧВ переносит котёл в сезонный зачёт и обнуляет котёл', () => {
+    const { db, clock, setClock } = setup();
     start(db, clock());
     addToPot(db, 'crystal', 500);
     addToPot(db, 'vortex', 200);
+    setClock(nextChipWarAt(clock()));
     const result = runChipWar(db, clock());
     expect(result.ran).toBe(true);
     expect(read(db).find((f) => f.id === 'crystal')?.seasonScore).toBe(500);
@@ -2647,19 +2657,21 @@ describe('чип-война и сезон', () => {
   });
 
   it('повторный запуск в тот же день ничего не делает', () => {
-    const { db, clock } = setup();
+    const { db, clock, setClock } = setup();
     start(db, clock());
     addToPot(db, 'crystal', 100);
+    setClock(nextChipWarAt(clock()));
     runChipWar(db, clock());
     expect(runChipWar(db, clock()).ran).toBe(false);
   });
 
   it('рейтинг расставляет места и множители', () => {
-    const { db, clock } = setup();
+    const { db, clock, setClock } = setup();
     start(db, clock());
     addToPot(db, 'shadow', 900);
     addToPot(db, 'crystal', 500);
     addToPot(db, 'vortex', 100);
+    setClock(nextChipWarAt(clock()));
     runChipWar(db, clock());
     const table = ranking(db);
     expect(table.map((r) => [r.faction, r.place, r.multiplier])).toEqual([
@@ -2802,7 +2814,8 @@ export function ranking(db: Db): RankRow[] {
 export function runChipWar(db: Db, now: number): { ran: boolean; ranking: RankRow[] } {
   if (readSeason(db).state === 'ended') return { ran: false, ranking: ranking(db) };
   const last = db.prepare('SELECT MAX(ran_at) AS last FROM chipwars').get() as { last: number | null };
-  if (last.last !== null && now < nextChipWarAt(last.last)) return { ran: false, ranking: ranking(db) };
+  const anchor = last.last ?? readSeason(db).startedAt;
+  if (now < nextChipWarAt(anchor)) return { ran: false, ranking: ranking(db) };
   db.transaction(() => {
     db.prepare('UPDATE factions SET season_score = season_score + pot, score_reached_at = ? WHERE pot > 0').run(now);
     db.prepare('UPDATE factions SET pot = 0').run();
@@ -3162,6 +3175,9 @@ import { request } from './api';
 
 type Listener = (player: PlayerState) => void;
 
+/** Сколько последних добытых порций держим для всплывающих надписей. */
+const MAX_LOCAL_DROPS = 50;
+
 class Store {
   player: PlayerState | null = null;
   drops: TapDrop[] = [];
@@ -3193,6 +3209,7 @@ class Store {
     const next = syncPendingDrill(applyTap(this.player, result));
     this.drops.push(result.base);
     if (result.rare) this.drops.push(result.rare);
+    if (this.drops.length > MAX_LOCAL_DROPS) this.drops.splice(0, this.drops.length - MAX_LOCAL_DROPS);
     this.pendingTaps++;
     this.setPlayer(next);
     if (this.timer === null) this.timer = window.setTimeout(() => void this.flush(), 1000);
