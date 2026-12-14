@@ -17,7 +17,8 @@ import type { Rng } from '../rng';
 import type { BaseColor, OreLevel, PlayerState, StructureId } from '../types';
 import { applyTap, autoTapRate, oreKey, rollTap, storageCapacity, storageUsed } from './mining';
 
-const MAX_STRUCTURE_LEVEL = STRUCTURE_COST.length - 1;
+// STRUCTURE_COST[0] не используется: текущий уровень 1..4 даёт стоимость, значит максимум — длина таблицы.
+const MAX_STRUCTURE_LEVEL = STRUCTURE_COST.length;
 
 export function energyCapacity(state: PlayerState): number {
   return REACTOR_CAPACITY[state.structures.reactor];
@@ -124,5 +125,8 @@ export function applyAutoTaps(state: PlayerState, now: number, rng: Rng): { stat
     next = applyTap(paid, rollTap(paid, rng));
     taps++;
   }
-  return { state: { ...next, energy: Math.min(energyCapacity(next), next.energy), autoTapAt: now }, taps };
+  // Ёмкость ограничивает только накопление: уже имеющаяся энергия не сгорает, даже если она выше ёмкости.
+  const spent = taps * AUTOTAP_ENERGY;
+  const afterSpend = Math.max(0, state.energy - spent);
+  return { state: { ...next, energy: Math.max(afterSpend, Math.min(energyCapacity(next), next.energy)), autoTapAt: now }, taps };
 }
