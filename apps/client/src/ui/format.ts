@@ -2,8 +2,11 @@ import { DEPOSIT_WINDOW_MS } from '@novus/shared';
 import { ApiError } from '../api';
 
 export function formatNumber(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)} млн`;
-  if (value >= 10_000) return `${(value / 1_000).toFixed(1)} тыс`;
+  if (value >= 10_000) {
+    // Порог считается по тому, что игрок увидит: 999 999 не должно превращаться в «1000.0 тыс».
+    if (Math.round(value / 100) / 10 >= 1_000) return `${(value / 1_000_000).toFixed(1)} млн`;
+    return `${(value / 1_000).toFixed(1)} тыс`;
+  }
   return String(Math.floor(value));
 }
 

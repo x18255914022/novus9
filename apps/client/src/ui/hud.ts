@@ -16,6 +16,10 @@ export function renderHud(root: HTMLElement): void {
   if (!player) return;
   const level = Math.min(player.drill + 1, ORE_LEVELS.length) as OreLevel;
   const full = storageUsed(player) >= storageCapacity(player);
+  // Полоса бура: общий прогресс квоты текущего уровня — сумма добытого к сумме нужного.
+  const quota = quotaProgress(player, level);
+  const quotaHave = quota.reduce((sum, row) => sum + row.have, 0);
+  const quotaNeed = quota.reduce((sum, row) => sum + row.need, 0);
   root.innerHTML = `
     <div class="hud">
       <div class="hud-top">
@@ -25,7 +29,8 @@ export function renderHud(root: HTMLElement): void {
       </div>
       <div class="hud-quota">
         <div class="quota-title">Руда ${levelBadge(level)} · бур ${player.drill}</div>
-        ${quotaProgress(player, level)
+        <div class="quota-progress" id="drill-progress"><i style="width:${quotaNeed > 0 ? Math.min(100, (quotaHave / quotaNeed) * 100) : 0}%"></i></div>
+        ${quota
           .map(
             (p) =>
               `<div class="quota-row"><span>${icon('ore-' + p.color, 12)}${COLOR_NAMES[p.color]}</span><i class="bar"><i style="width:${(p.have / p.need) * 100}%"></i></i><b>${p.have}/${p.need}</b></div>`
