@@ -16,3 +16,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ServerConfig {
     allowDevAuth: env.ALLOW_DEV_AUTH === '1'
   };
 }
+
+/** Сколько живут параметры запуска: старые подписи не принимаются, чтобы перехваченную ссылку нельзя было переиграть. */
+export const AUTH_MAX_AGE_MS = 24 * 3600 * 1000;

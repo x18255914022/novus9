@@ -1,10 +1,12 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { authenticate, verifyTelegram, verifyVk } from '../src/auth';
-import type { ServerConfig } from '../src/config';
+import { configFromEnv, type ServerConfig } from '../src/config';
 import { openDb } from '../src/db';
 
 const config: ServerConfig = { tgBotToken: 'bot-token', vkAppSecret: 'vk-secret', desantSecret: 'desant', secondGameUrl: '', allowDevAuth: true };
+/** Момент запуска в параметрах тестов (auth_date = vk_ts = 1700000000 с). */
+const NOW = 1_700_000_000_000;
 
 function telegramInitData(botToken: string, user: object, authDate = 1700000000): string {
   const fields = new URLSearchParams({ auth_date: String(authDate), query_id: 'q1', user: JSON.stringify(user) });
@@ -18,12 +20,17 @@ function telegramInitData(botToken: string, user: object, authDate = 1700000000)
 describe('telegram', () => {
   it('принимает корректную подпись', () => {
     const initData = telegramInitData(config.tgBotToken, { id: 42, first_name: 'Иван', last_name: 'Петров' });
-    expect(verifyTelegram(initData, config.tgBotToken)).toEqual({ id: '42', name: 'Иван Петров' });
+    expect(verifyTelegram(initData, config.tgBotToken, NOW)).toEqual({ id: '42', name: 'Иван Петров' });
   });
 
   it('отклоняет чужую подпись', () => {
     const initData = telegramInitData('other-token', { id: 42, first_name: 'Иван' });
-    expect(verifyTelegram(initData, config.tgBotToken)).toBeNull();
+    expect(verifyTelegram(initData, config.tgBotToken, NOW)).toBeNull();
+  });
+
+  it('отклоняет устаревшие параметры запуска', () => {
+    const initData = telegramInitData(config.tgBotToken, { id: 42, first_name: 'Иван' });
+    expect(verifyTelegram(initData, config.tgBotToken, NOW + 25 * 3600 * 1000)).toBeNull();
   });
 });
 
@@ -33,13 +40,20 @@ describe('vk', () => {
     const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
     const sign = createHmac('sha256', config.vkAppSecret).update(query).digest('base64url');
     params.set('sign', sign);
-    expect(verifyVk(params, config.vkAppSecret)).toEqual({ id: '777', name: 'Игрок 777' });
+    expect(verifyVk(params, config.vkAppSecret, NOW)).toEqual({ id: '777', name: 'Игрок 777' });
   });
 
   it('отклоняет подпись с чужим секретом', () => {
     const params = new URLSearchParams({ vk_app_id: '1', vk_user_id: '5' });
     params.set('sign', createHmac('sha256', 'wrong').update('vk_app_id=1&vk_user_id=5').digest('base64url'));
-    expect(verifyVk(params, config.vkAppSecret)).toBeNull();
+    expect(verifyVk(params, config.vkAppSecret, NOW)).toBeNull();
+  });
+
+  it('отклоняет устаревшие параметры запуска', () => {
+    const params = new URLSearchParams({ vk_app_id: '51800000', vk_user_id: '777', vk_ts: '1700000000' });
+    const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    params.set('sign', createHmac('sha256', config.vkAppSecret).update(query).digest('base64url'));
+    expect(verifyVk(params, config.vkAppSecret, NOW + 25 * 3600 * 1000)).toBeNull();
   });
 });
 
@@ -59,5 +73,18 @@ describe('вход', () => {
     const db = openDb(':memory:');
     const locked: ServerConfig = { ...config, allowDevAuth: false };
     expect(() => authenticate(db, locked, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'crystal' }, 0)).toThrow('unauthorized');
+  });
+
+  it('неизвестная фракция отклоняется', () => {
+    const db = openDb(':memory:');
+    expect(() => authenticate(db, config, { platform: 'dev', devUid: 'dev-2', name: 'Разраб', faction: 'hacked' as any }, 0)).toThrow('invalid faction');
+  });
+});
+
+describe('конфигурация', () => {
+  it('вход разработчика включается только значением 1', () => {
+    expect(configFromEnv({ ALLOW_DEV_AUTH: '1' } as any).allowDevAuth).toBe(true);
+    expect(configFromEnv({ ALLOW_DEV_AUTH: 'true' } as any).allowDevAuth).toBe(false);
+    expect(configFromEnv({} as any).allowDevAuth).toBe(false);
   });
 });
