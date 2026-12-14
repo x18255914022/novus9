@@ -1216,7 +1216,7 @@ git commit -m "feat: enhancers — processing, merging, drill slots"
 
 **Files:**
 - Create: `shared/src/sim/commands.ts`
-- Modify: `shared/src/index.ts`
+- Modify: `shared/src/index.ts`, `shared/src/config.ts` (добавить `MIN_COMMAND_REWARD_CONTRIBUTION = 1`)
 - Test: `shared/test/commands.test.ts`
 
 **Interfaces:**
@@ -1229,6 +1229,10 @@ git commit -m "feat: enhancers — processing, merging, drill slots"
   - `expireCommands(state, now): PlayerState`
   - `commandIntervalMs(state): number`
   - `commandSlots(state): number`
+
+Перед Step 3 добавь в `shared/src/config.ts` рядом с остальными константами приказов строку
+`export const MIN_COMMAND_REWARD_CONTRIBUTION = 1;` — это минимальная награда за приказ в очках вклада.
+Число обязано жить в конфиге (Global Constraints: все числа игры только в `shared/src/config.ts`).
 
 - [ ] **Step 1: Написать падающий тест `shared/test/commands.test.ts`**
 
@@ -1339,6 +1343,7 @@ import {
   COMMAND_TTL_MS,
   COMM_INTERVAL_MIN,
   COMM_SLOTS,
+  MIN_COMMAND_REWARD_CONTRIBUTION,
   ORE_LEVELS
 } from '../config';
 import type { Rng } from '../rng';
@@ -1376,7 +1381,7 @@ export function generateCommand(state: PlayerState, rng: Rng, now: number, newId
     oreLevel,
     target,
     progress: 0,
-    rewardContribution: Math.max(1, Math.floor(target * rate)),
+    rewardContribution: Math.max(MIN_COMMAND_REWARD_CONTRIBUTION, Math.floor(target * rate)),
     rewardEnergy: between(rng, COMMAND_REWARD_ENERGY),
     expiresAt: now + COMMAND_TTL_MS,
     accepted: false
@@ -3174,7 +3179,7 @@ export async function request<T>(method: 'GET' | 'POST', path: string, body?: un
 
 ```ts
 // apps/client/src/store.ts
-import { OFFLINE_TAP_BACKLOG, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
+import { MAX_TAP_BATCH, OFFLINE_TAP_BACKLOG, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
 import { request } from './api';
 
 type Listener = (player: PlayerState) => void;
@@ -3214,7 +3219,7 @@ class Store {
     this.drops.push(result.base);
     if (result.rare) this.drops.push(result.rare);
     if (this.drops.length > MAX_LOCAL_DROPS) this.drops.splice(0, this.drops.length - MAX_LOCAL_DROPS);
-    this.pendingTaps++;
+    this.pendingTaps = Math.min(this.pendingTaps + 1, OFFLINE_TAP_BACKLOG);
     this.setPlayer(next);
     if (this.timer === null) this.timer = window.setTimeout(() => void this.flush(), 1000);
   }
@@ -3223,7 +3228,8 @@ class Store {
     this.timer = null;
     if (this.flushing || this.pendingTaps === 0) return;
     this.flushing = true;
-    const taps = Math.min(this.pendingTaps, OFFLINE_TAP_BACKLOG);
+    // Сервер отклоняет запрос длиннее MAX_TAP_BATCH, поэтому отправляем не больше одной пачки за раз.
+    const taps = Math.min(this.pendingTaps, MAX_TAP_BATCH);
     this.pendingTaps -= taps;
     try {
       const data = await request<{ player: PlayerState; drops: TapDrop[] }>('POST', '/api/mine', { taps });
