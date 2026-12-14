@@ -1376,6 +1376,24 @@ describe('приказы', () => {
     expect(claimCommand(unfinished, 'c1')).toBeNull();
   });
 
+  it('награда энергией выдаётся полностью, даже выше ёмкости', () => {
+    const command: Command = {
+      id: 'c1',
+      kind: 'mine',
+      color: 'red',
+      oreLevel: 1,
+      target: 10,
+      progress: 10,
+      rewardContribution: 5,
+      rewardEnergy: 300,
+      expiresAt: 1_000_000,
+      accepted: true
+    };
+    const state: PlayerState = { ...player(), energy: 100, energyAt: 0, commands: [command] };
+    const claimed = claimCommand(state, 'c1')!;
+    expect(claimed.energy).toBe(400);
+  });
+
   it('просроченный приказ освобождает слот', () => {
     const command = { ...generateCommand(player(), mulberry32(1), 0, () => 'c1'), expiresAt: 100 };
     const state: PlayerState = { ...player(), commands: [command] };
