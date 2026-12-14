@@ -53,6 +53,7 @@ export const COMMAND_TARGET_RANGE: Record<'mine' | 'mineRare' | 'process' | 'dep
   process: [50, 200],
   deposit: [100, 500]
 };
+export const MIN_COMMAND_REWARD_CONTRIBUTION = 1;
 
 export const TELEPORT_MAX_SEND = [0, 100, 250, 500, 1000, 2500];
 export const TELEPORT_ENERGY_PER_UNIT = [0, 2.0, 1.6, 1.2, 0.9, 0.6];
