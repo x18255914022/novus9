@@ -1,0 +1,4124 @@
+# «Новус-9» Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Собрать вертикальную idle-игру про добычу руды на астероиде с базой игрока, фракциями, сезоном и передачей состояния во вторую игру.
+
+**Architecture:** Правила игры — чистый TypeScript в `shared/`, без зависимостей от сервера и Phaser. Сервер (Express + better-sqlite3 + ws) — источник истины: грузит состояние игрока из БД, прогоняет через чистые функции симулятора, сохраняет обратно. Клиент (Vite + Phaser 3 + DOM-HUD) рисует сцену шахты и экраны, держит кэш состояния и отправляет тапы пачками.
+
+**Tech Stack:** Node 22, TypeScript 5.9, npm workspaces, Vitest, Express, better-sqlite3, ws, Vite 8, Phaser 3, vite-plugin-singlefile.
+
+Спека: `docs/superpowers/specs/2026-12-14-novus9-idle-design.md`. Все числа берутся из `shared/src/config.ts`, в коде чисел быть не должно.
+
+## Global Constraints
+
+- Node 22, npm workspaces: `shared`, `apps/server`, `apps/client`.
+- TypeScript strict. Импорт общих типов только через `@novus/shared`.
+- Все числа игры — только в `shared/src/config.ts`. В остальном коде чисел нет.
+- Сервер — источник истины. Клиент не считает прогресс, он только показывает и отправляет действия.
+- Симулятор — чистые функции без ввода-вывода: `(state, args, rng) => state`.
+- Весь текст интерфейса — на русском.
+- Часовой пояс ЧВ: МСК = UTC+3. Время ЧВ 20:00 МСК = 17:00 UTC, число в конфиге.
+- Сборка клиента — один `index.html` с относительными путями, без внешних CDN и шрифтов.
+- Экран вертикальный 9:16, вёрстка от 360×640 до 430×932.
+- Секреты (токен бота, секрет приложения VK, ключ подписи жетона) — только из переменных окружения, в репозиторий не попадают.
+- После каждой задачи — коммит. Сообщения коммитов на английском, в формате `feat:` / `test:` / `chore:`.
+
+---
+
+### Task 1: Каркас проекта, типы и конфиг чисел
+
+**Files:**
+- Create: `package.json`, `tsconfig.base.json`, `vitest.config.ts`
+- Create: `shared/package.json`, `shared/tsconfig.json`, `shared/src/types.ts`, `shared/src/config.ts`, `shared/src/index.ts`
+- Test: `shared/test/config.test.ts`
+- Modify: `.gitignore` (добавить `.env`, `apps/client/dist`, `apps/server/data`)
+
+**Interfaces:**
+- Produces: `@novus/shared` с типами `PlayerState`, `Enhancer`, `Command`, `WeaponDef`, `TapDrop`, `TapResult` и константами из `config.ts`. Все следующие задачи импортируют только отсюда.
+
+- [ ] **Step 1: Создать корневой `package.json`**
+
+```json
+{
+  "name": "novus9",
+  "private": true,
+  "workspaces": ["shared", "apps/server", "apps/client"],
+  "scripts": {
+    "test": "vitest run",
+    "dev:server": "npm run dev -w @novus/server",
+    "dev:client": "npm run dev -w @novus/client",
+    "build": "npm run build -w @novus/client",
+    "e2e": "node apps/server/test/e2e/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.0.0"
+  }
+}
+```
+
+- [ ] **Step 2: Создать `tsconfig.base.json` и `vitest.config.ts`**
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "types": ["node"]
+  }
+}
+```
+
+```ts
+import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
+
+export default defineConfig({
+  resolve: {
+    alias: { '@novus/shared': fileURLToPath(new URL('./shared/src/index.ts', import.meta.url)) }
+  },
+  test: {
+    include: ['shared/test/**/*.test.ts', 'apps/server/test/**/*.test.ts'],
+    environment: 'node'
+  }
+});
+```
+
+- [ ] **Step 3: Создать `shared/package.json` и `shared/tsconfig.json`**
+
+```json
+{
+  "name": "@novus/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" }
+}
+```
+
+```json
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["src", "test"]
+}
+```
+
+- [ ] **Step 4: Написать `shared/src/types.ts`**
+
+```ts
+export type BaseColor = 'red' | 'blue' | 'green' | 'black';
+export type OreColor = BaseColor | 'rare';
+export type OreLevel = 1 | 2 | 3 | 4 | 5;
+export type StructureId = 'storage' | 'reactor' | 'comm' | 'teleport';
+export type EnhancerType = 'might' | 'precision' | 'flow' | 'resonance';
+export type FactionId = 'crystal' | 'vortex' | 'shadow';
+export type CommandKind = 'mine' | 'mineRare' | 'process' | 'deposit';
+
+export interface Enhancer {
+  id: string;
+  type: EnhancerType;
+  level: number;
+  slot: number | null;
+}
+
+export interface Command {
+  id: string;
+  kind: CommandKind;
+  color: OreColor | null;
+  oreLevel: OreLevel | null;
+  target: number;
+  progress: number;
+  rewardContribution: number;
+  rewardEnergy: number;
+  expiresAt: number;
+  accepted: boolean;
+}
+
+export interface WeaponDef {
+  id: string;
+  faction: FactionId;
+  name: string;
+  cost: number;
+  power: number;
+  rare: number;
+  auto: number;
+}
+
+export interface TapDrop {
+  level: OreLevel;
+  color: OreColor;
+  amount: number;
+}
+
+export interface TapResult {
+  base: TapDrop;
+  rare: TapDrop | null;
+}
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  faction: FactionId;
+  drill: number;
+  pendingDrill: number;
+  mined: Record<string, number>;
+  stock: Record<string, number>;
+  energy: number;
+  energyAt: number;
+  autoTapAt: number;
+  lastCommandAt: number;
+  structures: Record<StructureId, number>;
+  enhancers: Enhancer[];
+  commands: Command[];
+  contribution: number;
+  processed: number;
+  deposited: number;
+  weapons: string[];
+  autoTap: boolean;
+}
+```
+
+- [ ] **Step 5: Написать `shared/src/config.ts`**
+
+```ts
+import type { BaseColor, EnhancerType, FactionId, OreColor, OreLevel, StructureId, WeaponDef } from './types';
+
+export const ORE_LEVELS: OreLevel[] = [1, 2, 3, 4, 5];
+export const BASE_COLORS: BaseColor[] = ['red', 'blue', 'green', 'black'];
+export const ALL_COLORS: OreColor[] = ['red', 'blue', 'green', 'black', 'rare'];
+
+export const QUOTA: Record<OreColor, number> = { red: 100, blue: 100, green: 100, black: 100, rare: 50 };
+
+/** Базовый шанс руды уровня L за один тап (каскад сверху вниз). */
+export const LEVEL_BASE_CHANCE: Record<OreLevel, number> = { 1: 1, 2: 0.25, 3: 0.1, 4: 0.04, 5: 0.015 };
+export const DRILL_LEVEL_BONUS = 0.15;
+export const RARE_BASE_CHANCE = 0.1;
+
+export const ENHANCER_BY_COLOR: Record<BaseColor, EnhancerType> = {
+  red: 'might',
+  blue: 'precision',
+  green: 'flow',
+  black: 'resonance'
+};
+export const ENHANCER_POWER_PER_LEVEL = 1;
+export const ENHANCER_RARE_PER_LEVEL = 0.02;
+export const ENHANCER_AUTOTAP_PER_LEVEL = 1;
+export const ENHANCER_RESONANCE_PER_LEVEL = 0.03;
+export const MAX_ENHANCER_LEVEL = 5;
+
+export const STRUCTURES: StructureId[] = ['storage', 'reactor', 'comm', 'teleport'];
+export const STRUCTURE_COLOR: Record<StructureId, BaseColor> = {
+  storage: 'black',
+  reactor: 'blue',
+  comm: 'green',
+  teleport: 'red'
+};
+/** Индекс = целевой уровень сооружения. Руда требуется уровня (целевой − 1). */
+export const STRUCTURE_COST = [0, 100, 150, 200, 250];
+export const STORAGE_CAPACITY = [0, 500, 1000, 2000, 4000, 8000];
+export const REACTOR_GEN = [0, 1, 2, 4, 8, 16];
+export const REACTOR_CAPACITY = [0, 100, 250, 600, 1500, 4000];
+export const COMM_SLOTS = [0, 1, 2, 3, 4, 5];
+export const COMM_INTERVAL_MIN = [0, 30, 20, 15, 10, 5];
+export const COMMAND_ENERGY_COST = 20;
+export const COMMAND_TTL_MS = 12 * 3600 * 1000;
+export const COMMAND_REWARD_CONTRIBUTION_RATE = [0.1, 0.4];
+export const COMMAND_REWARD_ENERGY = [50, 300];
+export const COMMAND_TARGET_RANGE: Record<'mine' | 'mineRare' | 'process' | 'deposit', [number, number]> = {
+  mine: [50, 300],
+  mineRare: [5, 25],
+  process: [50, 200],
+  deposit: [100, 500]
+};
+
+export const TELEPORT_MAX_SEND = [0, 100, 250, 500, 1000, 2500];
+export const TELEPORT_ENERGY_PER_UNIT = [0, 2.0, 1.6, 1.2, 0.9, 0.6];
+export const DRILL_RECEIVE_ENERGY = [0, 100, 200, 300, 400, 500];
+
+export const AUTOTAP_ENERGY = 1;
+export const OFFLINE_AUTOTAP_CAP_MS = 2 * 3600 * 1000;
+
+export const PROCESS_BATCH = 10;
+export const PROCESS_BASE_CHANCE = 0.12;
+export const PROCESS_CHANCE_PER_LEVEL = 0.02;
+export const PROCESS_RARE_CHANCE = 0.3;
+
+export const WEAPONS: WeaponDef[] = [
+  { id: 'crystal-cutter', faction: 'crystal', name: 'Плазма-резак', cost: 100, power: 1, rare: 0, auto: 0 },
+  { id: 'crystal-carbine', faction: 'crystal', name: 'Термо-карабин', cost: 300, power: 0, rare: 0.05, auto: 0 },
+  { id: 'crystal-rail', faction: 'crystal', name: 'Огненный рельсотрон', cost: 800, power: 0, rare: 0, auto: 2 },
+  { id: 'vortex-blade', faction: 'vortex', name: 'Штормовой клинок', cost: 100, power: 1, rare: 0, auto: 0 },
+  { id: 'vortex-rifle', faction: 'vortex', name: 'Импульсная винтовка', cost: 300, power: 0, rare: 0.05, auto: 0 },
+  { id: 'vortex-rail', faction: 'vortex', name: 'Грозовой рельсотрон', cost: 800, power: 0, rare: 0, auto: 2 },
+  { id: 'shadow-blade', faction: 'shadow', name: 'Клинок Пустоты', cost: 100, power: 1, rare: 0, auto: 0 },
+  { id: 'shadow-needler', faction: 'shadow', name: 'Игломёт', cost: 300, power: 0, rare: 0.05, auto: 0 },
+  { id: 'shadow-emitter', faction: 'shadow', name: 'Сумеречный излучатель', cost: 800, power: 0, rare: 0, auto: 2 }
+];
+
+export const FACTIONS: FactionId[] = ['crystal', 'vortex', 'shadow'];
+export const FACTION_NAMES: Record<FactionId, string> = {
+  crystal: 'Кристалл',
+  vortex: 'Вихрь',
+  shadow: 'Тень'
+};
+
+export const CONTRIBUTION_RATE = 0.1;
+export const CHIPWAR_HOUR_UTC = 17;
+export const CHIPWAR_MINUTE_UTC = 0;
+export const DEPOSIT_WINDOW_MS = 3 * 3600 * 1000;
+export const SEASON_DRILL5_TARGET = 1000;
+export const SEASON_MAX_DAYS = 60;
+export const PLACE_MULTIPLIER = [1.5, 1.2, 1.0];
+
+export const TAP_RATE_LIMIT = 20;
+export const MAX_TAP_BATCH = 40;
+export const OFFLINE_TAP_BACKLOG = 300;
+```
+
+- [ ] **Step 6: Написать `shared/src/index.ts`**
+
+```ts
+export * from './types';
+export * from './config';
+```
+
+- [ ] **Step 7: Написать тест `shared/test/config.test.ts`**
+
+```ts
+import { describe, expect, it } from 'vitest';
+import {
+  COMM_INTERVAL_MIN,
+  COMM_SLOTS,
+  PLACE_MULTIPLIER,
+  QUOTA,
+  REACTOR_CAPACITY,
+  REACTOR_GEN,
+  STORAGE_CAPACITY,
+  STRUCTURE_COST,
+  TELEPORT_ENERGY_PER_UNIT,
+  TELEPORT_MAX_SEND,
+  WEAPONS
+} from '../src/config';
+
+describe('config', () => {
+  it('таблицы сооружений покрывают уровни 1..5', () => {
+    for (const table of [STORAGE_CAPACITY, REACTOR_GEN, REACTOR_CAPACITY, COMM_SLOTS, COMM_INTERVAL_MIN, TELEPORT_MAX_SEND, TELEPORT_ENERGY_PER_UNIT]) {
+      expect(table).toHaveLength(6);
+      expect(table[0]).toBe(0);
+    }
+  });
+
+  it('стоимость прокачки 100/150/200/250', () => {
+    expect(STRUCTURE_COST).toEqual([0, 100, 150, 200, 250]);
+  });
+
+  it('квота одного уровня равна 450', () => {
+    expect(Object.values(QUOTA).reduce((sum, n) => sum + n, 0)).toBe(450);
+  });
+
+  it('множители мест: 1.5, 1.2, 1.0', () => {
+    expect(PLACE_MULTIPLIER).toEqual([1.5, 1.2, 1.0]);
+  });
+
+  it('у каждой фракции три предмета оружия', () => {
+    for (const faction of ['crystal', 'vortex', 'shadow'] as const) {
+      expect(WEAPONS.filter((w) => w.faction === faction)).toHaveLength(3);
+    }
+  });
+});
+```
+
+- [ ] **Step 8: Установить зависимости и прогнать тест**
+
+Run: `npm install && npm test`
+Expected: PASS, 5 тестов.
+
+- [ ] **Step 9: Коммит**
+
+```bash
+git add package.json package-lock.json tsconfig.base.json vitest.config.ts .gitignore shared
+git commit -m "feat: workspace scaffold with shared types and game config"
+```
+
+---
+
+### Task 2: Симулятор добычи
+
+**Files:**
+- Create: `shared/src/rng.ts`, `shared/src/sim/state.ts`, `shared/src/sim/mining.ts`
+- Modify: `shared/src/index.ts`
+- Test: `shared/test/mining.test.ts`
+
+**Interfaces:**
+- Consumes: типы и конфиг из Task 1.
+- Produces:
+  - `Rng { next(): number }`, `mulberry32(seed): Rng`
+  - `createPlayerState(id, name, faction, now): PlayerState`
+  - `oreKey(level, color): string`
+  - `levelChance(state, level): number`
+  - `tapPower(state): number`, `rareChance(state): number`, `autoTapRate(state): number`
+  - `rollTap(state, rng): TapResult`
+  - `storageCapacity(state): number`, `storageUsed(state): number`
+  - `applyTap(state, result): PlayerState`
+  - `quotaProgress(state, level): { color; have; need }[]`
+  - `isQuotaComplete(state, level): boolean`
+  - `syncPendingDrill(state): PlayerState`
+
+- [ ] **Step 1: Написать `shared/src/rng.ts` и `shared/src/sim/state.ts`**
+
+```ts
+// shared/src/rng.ts
+export interface Rng {
+  next(): number;
+}
+
+/** Детерминированный генератор: одинаковое зерно даёт одинаковую последовательность. */
+export function mulberry32(seed: number): Rng {
+  let a = seed >>> 0;
+  return {
+    next() {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+  };
+}
+```
+
+```ts
+// shared/src/sim/state.ts
+import type { FactionId, PlayerState } from '../types';
+
+export function createPlayerState(id: string, name: string, faction: FactionId, now: number): PlayerState {
+  return {
+    id,
+    name,
+    faction,
+    drill: 0,
+    pendingDrill: 0,
+    mined: {},
+    stock: {},
+    energy: 0,
+    energyAt: now,
+    autoTapAt: now,
+    lastCommandAt: now,
+    structures: { storage: 1, reactor: 1, comm: 1, teleport: 1 },
+    enhancers: [],
+    commands: [],
+    contribution: 0,
+    processed: 0,
+    deposited: 0,
+    weapons: [],
+    autoTap: true
+  };
+}
+```
+
+- [ ] **Step 2: Написать падающий тест `shared/test/mining.test.ts`**
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { mulberry32 } from '../src/rng';
+import {
+  applyTap,
+  createPlayerState,
+  isQuotaComplete,
+  levelChance,
+  oreKey,
+  quotaProgress,
+  rollTap,
+  storageCapacity,
+  storageUsed,
+  syncPendingDrill,
+  tapPower
+} from '../src/sim/mining';
+import type { OreLevel, PlayerState } from '../src/types';
+
+function player(): PlayerState {
+  return createPlayerState('p1', 'Тест', 'crystal', 0);
+}
+
+describe('каскад уровней', () => {
+  it('без бура выпадает только руда +1', () => {
+    const state = player();
+    expect(levelChance(state, 1)).toBe(1);
+    expect(levelChance(state, 2)).toBe(0);
+    const rng = mulberry32(7);
+    for (let i = 0; i < 500; i++) expect(rollTap(state, rng).base.level).toBe(1);
+  });
+
+  it('бур 1 открывает руду +2 с шансом 25%', () => {
+    const state = { ...player(), drill: 1 };
+    expect(levelChance(state, 2)).toBeCloseTo(0.25, 5);
+    const rng = mulberry32(42);
+    let hits = 0;
+    const total = 20000;
+    for (let i = 0; i < total; i++) if (rollTap(state, rng).base.level === 2) hits++;
+    expect(hits / total).toBeGreaterThan(0.23);
+    expect(hits / total).toBeLessThan(0.27);
+  });
+
+  it('бур 2 даёт +15% к руде +2 и открывает +3', () => {
+    const state = { ...player(), drill: 2 };
+    expect(levelChance(state, 2)).toBeCloseTo(0.4, 5);
+    expect(levelChance(state, 3)).toBeCloseTo(0.1, 5);
+    expect(levelChance(state, 4)).toBe(0);
+  });
+});
+
+describe('добыча', () => {
+  it('сила тапа без усилителей равна 1', () => {
+    expect(tapPower(player())).toBe(1);
+  });
+
+  it('тап добавляет руду в добытое и в хранилище', () => {
+    const rng = mulberry32(1);
+    const state = applyTap(player(), rollTap(player(), rng));
+    const total = Object.values(state.stock).reduce((a, b) => a + b, 0);
+    expect(total).toBeGreaterThanOrEqual(1);
+    expect(state.mined).toEqual(state.stock);
+  });
+
+  it('при полном хранилище тап не даёт руды', () => {
+    const full: PlayerState = { ...player(), stock: { '1:red': storageCapacity(player()) } };
+    const rng = mulberry32(1);
+    const after = applyTap(full, rollTap(full, rng));
+    expect(after).toBe(full);
+    expect(storageUsed(after)).toBe(storageCapacity(full));
+  });
+
+  it('редкая руда выпадает примерно в 10% тапов и не заменяет базовую', () => {
+    const state = player();
+    const rng = mulberry32(99);
+    let rare = 0;
+    const total = 20000;
+    for (let i = 0; i < total; i++) {
+      const result = rollTap(state, rng);
+      expect(result.base.color).not.toBe('rare');
+      if (result.rare) rare++;
+    }
+    expect(rare / total).toBeGreaterThan(0.085);
+    expect(rare / total).toBeLessThan(0.115);
+  });
+});
+
+describe('квота', () => {
+  it('показывает прогресс по пяти видам', () => {
+    const state = { ...player(), mined: { '1:red': 40, '1:rare': 3 } };
+    const progress = quotaProgress(state, 1);
+    expect(progress).toHaveLength(5);
+    expect(progress.find((p) => p.color === 'red')).toEqual({ color: 'red', have: 40, need: 100 });
+    expect(progress.find((p) => p.color === 'rare')).toEqual({ color: 'rare', have: 3, need: 50 });
+  });
+
+  it('выполненная квота ставит бур в ожидание приёма', () => {
+    const mined: Record<string, number> = {};
+    for (const color of ['red', 'blue', 'green', 'black'] as const) mined[oreKey(1, color)] = 100;
+    mined[oreKey(1, 'rare')] = 50;
+    const state = { ...player(), mined };
+    expect(isQuotaComplete(state, 1)).toBe(true);
+    expect(syncPendingDrill(state).pendingDrill).toBe(1);
+    expect(isQuotaComplete(state, 2 as OreLevel)).toBe(false);
+  });
+});
+```
+
+- [ ] **Step 3: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модуль `../src/sim/mining` не найден.
+
+- [ ] **Step 4: Написать `shared/src/sim/mining.ts`**
+
+```ts
+import {
+  ALL_COLORS,
+  BASE_COLORS,
+  DRILL_LEVEL_BONUS,
+  ENHANCER_AUTOTAP_PER_LEVEL,
+  ENHANCER_POWER_PER_LEVEL,
+  ENHANCER_RARE_PER_LEVEL,
+  ENHANCER_RESONANCE_PER_LEVEL,
+  LEVEL_BASE_CHANCE,
+  ORE_LEVELS,
+  QUOTA,
+  RARE_BASE_CHANCE,
+  STORAGE_CAPACITY,
+  WEAPONS
+} from '../config';
+import type { Rng } from '../rng';
+import type { EnhancerType, OreColor, OreLevel, PlayerState, TapResult } from '../types';
+
+export function oreKey(level: OreLevel, color: OreColor): string {
+  return `${level}:${color}`;
+}
+
+export function enhancerLevel(state: PlayerState, type: EnhancerType): number {
+  return state.enhancers
+    .filter((e) => e.type === type && e.slot !== null)
+    .reduce((sum, e) => sum + e.level, 0);
+}
+
+export function weaponBonus(state: PlayerState): { power: number; rare: number; auto: number } {
+  const owned = WEAPONS.filter((w) => state.weapons.includes(w.id));
+  return {
+    power: owned.reduce((s, w) => s + w.power, 0),
+    rare: owned.reduce((s, w) => s + w.rare, 0),
+    auto: owned.reduce((s, w) => s + w.auto, 0)
+  };
+}
+
+export function tapPower(state: PlayerState): number {
+  return 1 + enhancerLevel(state, 'might') * ENHANCER_POWER_PER_LEVEL + weaponBonus(state).power;
+}
+
+export function rareChance(state: PlayerState): number {
+  return Math.min(1, RARE_BASE_CHANCE + enhancerLevel(state, 'precision') * ENHANCER_RARE_PER_LEVEL + weaponBonus(state).rare);
+}
+
+export function autoTapRate(state: PlayerState): number {
+  return enhancerLevel(state, 'flow') * ENHANCER_AUTOTAP_PER_LEVEL + weaponBonus(state).auto;
+}
+
+/** Шанс, что тап даст руду этого уровня. Уровни выше (бур + 1) закрыты. */
+export function levelChance(state: PlayerState, level: OreLevel): number {
+  if (level > state.drill + 1) return 0;
+  let chance = LEVEL_BASE_CHANCE[level];
+  if (level === state.drill) chance += DRILL_LEVEL_BONUS;
+  if (level === state.drill + 1) chance += enhancerLevel(state, 'resonance') * ENHANCER_RESONANCE_PER_LEVEL;
+  return Math.min(1, chance);
+}
+
+/** Каскад: от самого высокого открытого уровня вниз, в конце всегда +1. */
+export function rollOreLevel(state: PlayerState, rng: Rng): OreLevel {
+  const top = Math.min(state.drill + 1, ORE_LEVELS.length) as OreLevel;
+  for (let level = top; level >= 2; level--) {
+    if (rng.next() < levelChance(state, level as OreLevel)) return level as OreLevel;
+  }
+  return 1;
+}
+
+export function rollTap(state: PlayerState, rng: Rng): TapResult {
+  const level = rollOreLevel(state, rng);
+  const color = BASE_COLORS[Math.floor(rng.next() * BASE_COLORS.length)];
+  const base = { level, color, amount: tapPower(state) };
+  const rare = rng.next() < rareChance(state) ? { level, color: 'rare' as OreColor, amount: 1 } : null;
+  return { base, rare };
+}
+
+export function storageCapacity(state: PlayerState): number {
+  return STORAGE_CAPACITY[state.structures.storage];
+}
+
+export function storageUsed(state: PlayerState): number {
+  return Object.values(state.stock).reduce((sum, n) => sum + n, 0);
+}
+
+function addOre(state: PlayerState, level: OreLevel, color: OreColor, amount: number): PlayerState {
+  const free = storageCapacity(state) - storageUsed(state);
+  const added = Math.max(0, Math.min(amount, free));
+  if (added === 0) return state;
+  const key = oreKey(level, color);
+  return {
+    ...state,
+    mined: { ...state.mined, [key]: (state.mined[key] ?? 0) + added },
+    stock: { ...state.stock, [key]: (state.stock[key] ?? 0) + added }
+  };
+}
+
+export function applyTap(state: PlayerState, result: TapResult): PlayerState {
+  if (storageUsed(state) >= storageCapacity(state)) return state;
+  let next = addOre(state, result.base.level, result.base.color, result.base.amount);
+  if (result.rare) next = addOre(next, result.rare.level, result.rare.color, result.rare.amount);
+  return next;
+}
+
+export function quotaProgress(state: PlayerState, level: OreLevel): { color: OreColor; have: number; need: number }[] {
+  return ALL_COLORS.map((color) => ({
+    color,
+    have: Math.min(state.mined[oreKey(level, color)] ?? 0, QUOTA[color]),
+    need: QUOTA[color]
+  }));
+}
+
+export function isQuotaComplete(state: PlayerState, level: OreLevel): boolean {
+  return quotaProgress(state, level).every((p) => p.have >= p.need);
+}
+
+/** Если квота следующего уровня выполнена, бур становится доступен к приёму. */
+export function syncPendingDrill(state: PlayerState): PlayerState {
+  const next = state.drill + 1;
+  if (next > ORE_LEVELS.length) return state;
+  if (state.pendingDrill >= next) return state;
+  if (!isQuotaComplete(state, next as OreLevel)) return state;
+  return { ...state, pendingDrill: next };
+}
+```
+
+- [ ] **Step 5: Дополнить `shared/src/index.ts`**
+
+```ts
+export * from './types';
+export * from './config';
+export * from './rng';
+export * from './sim/state';
+export * from './sim/mining';
+```
+
+- [ ] **Step 6: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS, все тесты Task 1 и Task 2.
+
+- [ ] **Step 7: Коммит**
+
+```bash
+git add shared
+git commit -m "feat: mining simulator — level cascade, rare roll, storage cap, quota"
+```
+
+---
+
+### Task 3: Энергия, сооружения и телепорт
+
+**Files:**
+- Create: `shared/src/sim/base.ts`
+- Modify: `shared/src/index.ts`
+- Test: `shared/test/base.test.ts`
+
+**Interfaces:**
+- Consumes: `createPlayerState`, `oreKey`, `storageCapacity`, `storageUsed`, `autoTapRate`, `rollTap`, `applyTap` из Task 2.
+- Produces:
+  - `accrueEnergy(state, now): PlayerState`
+  - `energyCapacity(state): number`
+  - `upgradeCost(state, id): { level; color; amount } | null`
+  - `upgradeStructure(state, id): PlayerState | null`
+  - `sendOre(state, amount, now): PlayerState | null`
+  - `receiveDrill(state, now): PlayerState | null`
+  - `applyAutoTaps(state, now, rng): { state; taps }`
+  - `setAutoTap(state, on): PlayerState`
+  - `contributionFor(units): number`
+
+- [ ] **Step 1: Написать падающий тест `shared/test/base.test.ts`**
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { mulberry32 } from '../src/rng';
+import {
+  accrueEnergy,
+  applyAutoTaps,
+  contributionFor,
+  energyCapacity,
+  receiveDrill,
+  sendOre,
+  setAutoTap,
+  upgradeCost,
+  upgradeStructure
+} from '../src/sim/base';
+import { createPlayerState, oreKey, storageCapacity } from '../src/sim/mining';
+import type { PlayerState } from '../src/types';
+
+function player(now = 0): PlayerState {
+  return createPlayerState('p1', 'Тест', 'crystal', now);
+}
+
+describe('энергия', () => {
+  it('копится по выработке и не выше ёмкости', () => {
+    const state = accrueEnergy(player(0), 10_000);
+    expect(state.energy).toBe(10);
+    expect(energyCapacity(state)).toBe(100);
+    const capped = accrueEnergy(state, 1_000_000);
+    expect(capped.energy).toBe(100);
+  });
+});
+
+describe('прокачка сооружений', () => {
+  it('уровень 2 стоит 100 чёрной руды +1', () => {
+    const cost = upgradeCost(player(), 'storage');
+    expect(cost).toEqual({ level: 1, color: 'black', amount: 100 });
+  });
+
+  it('без руды прокачка не проходит', () => {
+    expect(upgradeStructure(player(), 'storage')).toBeNull();
+  });
+
+  it('списывает руду и поднимает уровень', () => {
+    const state = { ...player(), stock: { [oreKey(1, 'black')]: 120 } };
+    const next = upgradeStructure(state, 'storage');
+    expect(next?.structures.storage).toBe(2);
+    expect(next?.stock[oreKey(1, 'black')]).toBe(20);
+    expect(storageCapacity(next!)).toBe(1000);
+  });
+
+  it('пятого уровня не бывает', () => {
+    const state = { ...player(), structures: { storage: 5, reactor: 1, comm: 1, teleport: 1 } };
+    expect(upgradeCost(state, 'storage')).toBeNull();
+  });
+});
+
+describe('телепорт', () => {
+  it('отправка списывает руду младшего уровня и энергию, начисляет вклад', () => {
+    const state: PlayerState = {
+      ...player(0),
+      stock: { [oreKey(1, 'red')]: 60, [oreKey(2, 'blue')]: 60 },
+      energy: 500,
+      energyAt: 0
+    };
+    const next = sendOre(state, 100, 0)!;
+    expect(next.stock[oreKey(1, 'red')]).toBe(0);
+    expect(next.stock[oreKey(2, 'blue')]).toBe(20);
+    expect(next.energy).toBe(300);
+    expect(next.deposited).toBe(100);
+    expect(next.contribution).toBe(contributionFor(100));
+  });
+
+  it('больше лимита одной передачи отправить нельзя', () => {
+    const state: PlayerState = { ...player(0), stock: { [oreKey(1, 'red')]: 400 }, energy: 5000, energyAt: 0 };
+    const next = sendOre(state, 400, 0)!;
+    expect(next.deposited).toBe(100);
+  });
+
+  it('без энергии отправка не проходит', () => {
+    const state: PlayerState = { ...player(0), stock: { [oreKey(1, 'red')]: 50 }, energy: 10, energyAt: 0 };
+    expect(sendOre(state, 50, 0)).toBeNull();
+  });
+
+  it('приём бура стоит 100 энергии за первый уровень', () => {
+    const state: PlayerState = { ...player(0), pendingDrill: 1, energy: 150, energyAt: 0 };
+    const next = receiveDrill(state, 0)!;
+    expect(next.drill).toBe(1);
+    expect(next.pendingDrill).toBe(0);
+    expect(next.energy).toBe(50);
+  });
+
+  it('бур нельзя принять без энергии и без ожидающего бура', () => {
+    expect(receiveDrill({ ...player(0), pendingDrill: 1, energy: 10 }, 0)).toBeNull();
+    expect(receiveDrill({ ...player(0), energy: 500 }, 0)).toBeNull();
+  });
+});
+
+describe('авто-тап', () => {
+  it('выключенный тумблер не добывает', () => {
+    const state = { ...player(0), energy: 100, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
+    const result = applyAutoTaps(setAutoTap(state, false), 10_000, mulberry32(1));
+    expect(result.taps).toBe(0);
+  });
+
+  it('тратит энергию и добывает руду', () => {
+    const state = { ...player(0), energy: 100, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
+    const result = applyAutoTaps(state, 10_000, mulberry32(1));
+    expect(result.taps).toBe(20);
+    expect(result.state.energy).toBe(80);
+    expect(Object.values(result.state.stock).reduce((a, b) => a + b, 0)).toBe(20);
+  });
+
+  it('останавливается на полном хранилище', () => {
+    const state = { ...player(0), energy: 100, stock: { [oreKey(1, 'red')]: 495 }, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
+    const result = applyAutoTaps(state, 10_000, mulberry32(1));
+    expect(result.taps).toBeLessThanOrEqual(5);
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модуль `../src/sim/base` не найден.
+
+- [ ] **Step 3: Написать `shared/src/sim/base.ts`**
+
+```ts
+import {
+  ALL_COLORS,
+  AUTOTAP_ENERGY,
+  CONTRIBUTION_RATE,
+  DRILL_RECEIVE_ENERGY,
+  OFFLINE_AUTOTAP_CAP_MS,
+  ORE_LEVELS,
+  REACTOR_CAPACITY,
+  REACTOR_GEN,
+  STRUCTURE_COLOR,
+  STRUCTURE_COST,
+  TELEPORT_ENERGY_PER_UNIT,
+  TELEPORT_MAX_SEND
+} from '../config';
+import type { Rng } from '../rng';
+import type { BaseColor, OreLevel, PlayerState, StructureId } from '../types';
+import { applyTap, autoTapRate, oreKey, rollTap, storageCapacity, storageUsed } from './mining';
+
+const MAX_STRUCTURE_LEVEL = ORE_LEVELS.length;
+
+export function energyCapacity(state: PlayerState): number {
+  return REACTOR_CAPACITY[state.structures.reactor];
+}
+
+export function accrueEnergy(state: PlayerState, now: number): PlayerState {
+  const seconds = Math.max(0, (now - state.energyAt) / 1000);
+  const gained = seconds * REACTOR_GEN[state.structures.reactor];
+  return { ...state, energy: Math.min(energyCapacity(state), state.energy + gained), energyAt: now };
+}
+
+function deduct(state: PlayerState, amount: number): PlayerState | null {
+  if (state.energy < amount) return null;
+  return { ...state, energy: state.energy - amount };
+}
+
+export function upgradeCost(state: PlayerState, id: StructureId): { level: OreLevel; color: BaseColor; amount: number } | null {
+  const current = state.structures[id];
+  if (current >= MAX_STRUCTURE_LEVEL) return null;
+  const target = current + 1;
+  return { level: (target - 1) as OreLevel, color: STRUCTURE_COLOR[id], amount: STRUCTURE_COST[target] };
+}
+
+export function upgradeStructure(state: PlayerState, id: StructureId): PlayerState | null {
+  const cost = upgradeCost(state, id);
+  if (!cost) return null;
+  const key = oreKey(cost.level, cost.color);
+  if ((state.stock[key] ?? 0) < cost.amount) return null;
+  return {
+    ...state,
+    stock: { ...state.stock, [key]: state.stock[key] - cost.amount },
+    structures: { ...state.structures, [id]: state.structures[id] + 1 }
+  };
+}
+
+export function contributionFor(units: number): number {
+  return Math.max(1, Math.floor(units * CONTRIBUTION_RATE));
+}
+
+/** Списывает руду из хранилища, начиная с младшего уровня. */
+function takeFromStock(stock: Record<string, number>, units: number): Record<string, number> {
+  const next = { ...stock };
+  let left = units;
+  for (const level of ORE_LEVELS) {
+    for (const color of ALL_COLORS) {
+      if (left <= 0) return next;
+      const key = oreKey(level, color);
+      const have = next[key] ?? 0;
+      if (have === 0) continue;
+      const taken = Math.min(have, left);
+      next[key] = have - taken;
+      left -= taken;
+    }
+  }
+  return next;
+}
+
+export function sendOre(state: PlayerState, amount: number, now: number): PlayerState | null {
+  const settled = accrueEnergy(state, now);
+  const units = Math.min(Math.floor(amount), TELEPORT_MAX_SEND[settled.structures.teleport], storageUsed(settled));
+  if (units <= 0) return null;
+  const cost = units * TELEPORT_ENERGY_PER_UNIT[settled.structures.teleport];
+  const paid = deduct(settled, cost);
+  if (!paid) return null;
+  return {
+    ...paid,
+    stock: takeFromStock(paid.stock, units),
+    deposited: paid.deposited + units,
+    contribution: paid.contribution + contributionFor(units)
+  };
+}
+
+export function receiveDrill(state: PlayerState, now: number): PlayerState | null {
+  if (state.pendingDrill <= state.drill) return null;
+  const settled = accrueEnergy(state, now);
+  const paid = deduct(settled, DRILL_RECEIVE_ENERGY[state.pendingDrill]);
+  if (!paid) return null;
+  return { ...paid, drill: state.pendingDrill, pendingDrill: 0 };
+}
+
+export function setAutoTap(state: PlayerState, on: boolean): PlayerState {
+  return { ...state, autoTap: on };
+}
+
+/** Авто-тапы за прошедшее время: ограничены энергией, ёмкостью хранилища и офлайн-потолком. */
+export function applyAutoTaps(state: PlayerState, now: number, rng: Rng): { state: PlayerState; taps: number } {
+  let next = accrueEnergy(state, now);
+  const rate = next.autoTap ? autoTapRate(next) : 0;
+  const elapsed = Math.min(Math.max(0, now - next.autoTapAt), OFFLINE_AUTOTAP_CAP_MS);
+  const wanted = Math.floor((elapsed / 1000) * rate);
+  const affordable = Math.floor(next.energy / AUTOTAP_ENERGY);
+  const limit = Math.min(wanted, affordable);
+  let taps = 0;
+  for (let i = 0; i < limit; i++) {
+    if (storageUsed(next) >= storageCapacity(next)) break;
+    const paid = deduct(next, AUTOTAP_ENERGY);
+    if (!paid) break;
+    next = applyTap(paid, rollTap(paid, rng));
+    taps++;
+  }
+  return { state: { ...next, autoTapAt: now }, taps };
+}
+```
+
+- [ ] **Step 4: Дополнить `shared/src/index.ts`**
+
+```ts
+export * from './sim/base';
+```
+
+- [ ] **Step 5: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 6: Коммит**
+
+```bash
+git add shared
+git commit -m "feat: energy, structures, teleport and auto-tap simulator"
+```
+---
+
+### Task 4: Усилители — переработка, слияние, слоты
+
+**Files:**
+- Create: `shared/src/sim/enhancers.ts`
+- Modify: `shared/src/index.ts`
+- Test: `shared/test/enhancers.test.ts`
+
+**Interfaces:**
+- Consumes: `oreKey`, `enhancerLevel`, `createPlayerState` из Task 2.
+- Produces:
+  - `slotCount(state): number`
+  - `processChance(level, color): number`
+  - `processOre(state, level, color, rng, newId): { state; enhancer }`
+  - `mergeEnhancers(state, aId, bId): PlayerState | null`
+  - `equipEnhancer(state, slot, id): PlayerState | null`
+  - `unequipEnhancer(state, id): PlayerState | null`
+
+- [ ] **Step 1: Написать падающий тест `shared/test/enhancers.test.ts`**
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { mulberry32 } from '../src/rng';
+import { equipEnhancer, mergeEnhancers, processChance, processOre, slotCount, unequipEnhancer } from '../src/sim/enhancers';
+import { createPlayerState, oreKey, tapPower } from '../src/sim/mining';
+import type { Enhancer, PlayerState } from '../src/types';
+
+function player(): PlayerState {
+  return createPlayerState('p1', 'Тест', 'crystal', 0);
+}
+
+function withStock(units: number): PlayerState {
+  return { ...player(), stock: { [oreKey(1, 'red')]: units } };
+}
+
+describe('переработка', () => {
+  it('шанс растёт с уровнем руды', () => {
+    expect(processChance(1, 'red')).toBeCloseTo(0.14, 5);
+    expect(processChance(5, 'red')).toBeCloseTo(0.22, 5);
+    expect(processChance(3, 'rare')).toBeCloseTo(0.3, 5);
+  });
+
+  it('без 10 единиц руды попытка не проходит', () => {
+    const result = processOre(withStock(9), 1, 'red', mulberry32(1), () => 'e1');
+    expect(result.enhancer).toBeNull();
+    expect(result.state.stock[oreKey(1, 'red')]).toBe(9);
+  });
+
+  it('списывает 10 единиц и иногда даёт усилитель цвета руды', () => {
+    let made = 0;
+    const rng = mulberry32(5);
+    let state = withStock(1000);
+    for (let i = 0; i < 50; i++) {
+      const result = processOre(state, 1, 'red', rng, () => `e${i}`);
+      state = result.state;
+      if (result.enhancer) {
+        made++;
+        expect(result.enhancer.type).toBe('might');
+        expect(result.enhancer.level).toBe(1);
+      }
+    }
+    expect(state.stock[oreKey(1, 'red')]).toBe(500);
+    expect(state.processed).toBe(500);
+    expect(made).toBeGreaterThan(2);
+    expect(made).toBeLessThan(14);
+  });
+
+  it('редкая руда даёт усилитель 2 уровня', () => {
+    const state: PlayerState = { ...player(), stock: { [oreKey(2, 'rare')]: 1000 } };
+    let found: Enhancer | null = null;
+    const rng = mulberry32(3);
+    for (let i = 0; i < 100 && !found; i++) found = processOre(state, 2, 'rare', rng, () => `r${i}`).enhancer;
+    expect(found?.level).toBe(2);
+  });
+});
+
+describe('слияние и слоты', () => {
+  const two: Enhancer[] = [
+    { id: 'a', type: 'might', level: 1, slot: null },
+    { id: 'b', type: 'might', level: 1, slot: null },
+    { id: 'c', type: 'flow', level: 1, slot: null }
+  ];
+
+  it('два одинаковых сливаются в уровень выше', () => {
+    const next = mergeEnhancers({ ...player(), enhancers: two }, 'a', 'b')!;
+    expect(next.enhancers).toHaveLength(2);
+    expect(next.enhancers.find((e) => e.id === 'b')?.level).toBe(2);
+  });
+
+  it('разные типы и уровни не сливаются', () => {
+    expect(mergeEnhancers({ ...player(), enhancers: two }, 'a', 'c')).toBeNull();
+  });
+
+  it('пятый уровень не сливается дальше', () => {
+    const maxed: Enhancer[] = [
+      { id: 'a', type: 'might', level: 5, slot: null },
+      { id: 'b', type: 'might', level: 5, slot: null }
+    ];
+    expect(mergeEnhancers({ ...player(), enhancers: maxed }, 'a', 'b')).toBeNull();
+  });
+
+  it('слоты открываются по уровню бура', () => {
+    expect(slotCount(player())).toBe(1);
+    expect(slotCount({ ...player(), drill: 3 })).toBe(2);
+    expect(slotCount({ ...player(), drill: 5 })).toBe(3);
+  });
+
+  it('надетый усилитель влияет на силу тапа, снятый — нет', () => {
+    const state: PlayerState = { ...player(), drill: 1, enhancers: [{ id: 'a', type: 'might', level: 2, slot: null }] };
+    expect(tapPower(state)).toBe(1);
+    const equipped = equipEnhancer(state, 0, 'a')!;
+    expect(tapPower(equipped)).toBe(3);
+    expect(unequipEnhancer(equipped, 'a').enhancers[0].slot).toBeNull();
+  });
+
+  it('в закрытый слот поставить нельзя', () => {
+    const state: PlayerState = { ...player(), drill: 1, enhancers: [{ id: 'a', type: 'might', level: 1, slot: null }] };
+    expect(equipEnhancer(state, 1, 'a')).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модуль `../src/sim/enhancers` не найден.
+
+- [ ] **Step 3: Написать `shared/src/sim/enhancers.ts`**
+
+```ts
+import {
+  BASE_COLORS,
+  ENHANCER_BY_COLOR,
+  MAX_ENHANCER_LEVEL,
+  PROCESS_BASE_CHANCE,
+  PROCESS_BATCH,
+  PROCESS_CHANCE_PER_LEVEL,
+  PROCESS_RARE_CHANCE
+} from '../config';
+import type { Rng } from '../rng';
+import type { Enhancer, EnhancerType, OreColor, OreLevel, PlayerState } from '../types';
+import { oreKey } from './mining';
+
+export function slotCount(state: PlayerState): number {
+  if (state.drill >= 5) return 3;
+  if (state.drill >= 3) return 2;
+  return 1;
+}
+
+export function processChance(level: OreLevel, color: OreColor): number {
+  if (color === 'rare') return PROCESS_RARE_CHANCE;
+  return PROCESS_BASE_CHANCE + PROCESS_CHANCE_PER_LEVEL * level;
+}
+
+export function processOre(
+  state: PlayerState,
+  level: OreLevel,
+  color: OreColor,
+  rng: Rng,
+  newId: () => string
+): { state: PlayerState; enhancer: Enhancer | null } {
+  const key = oreKey(level, color);
+  const have = state.stock[key] ?? 0;
+  if (have < PROCESS_BATCH) return { state, enhancer: null };
+  const spent: PlayerState = {
+    ...state,
+    stock: { ...state.stock, [key]: have - PROCESS_BATCH },
+    processed: state.processed + PROCESS_BATCH
+  };
+  if (rng.next() >= processChance(level, color)) return { state: spent, enhancer: null };
+  const type: EnhancerType =
+    color === 'rare' ? ENHANCER_BY_COLOR[BASE_COLORS[Math.floor(rng.next() * BASE_COLORS.length)]] : ENHANCER_BY_COLOR[color];
+  const enhancer: Enhancer = { id: newId(), type, level: color === 'rare' ? 2 : 1, slot: null };
+  return { state: { ...spent, enhancers: [...spent.enhancers, enhancer] }, enhancer };
+}
+
+export function mergeEnhancers(state: PlayerState, aId: string, bId: string): PlayerState | null {
+  if (aId === bId) return null;
+  const a = state.enhancers.find((e) => e.id === aId);
+  const b = state.enhancers.find((e) => e.id === bId);
+  if (!a || !b) return null;
+  if (a.type !== b.type || a.level !== b.level) return null;
+  if (a.level >= MAX_ENHANCER_LEVEL) return null;
+  if (a.slot !== null || b.slot !== null) return null;
+  const enhancers = state.enhancers
+    .filter((e) => e.id !== a.id)
+    .map((e) => (e.id === b.id ? { ...e, level: e.level + 1 } : e));
+  return { ...state, enhancers };
+}
+
+export function equipEnhancer(state: PlayerState, slot: number, id: string): PlayerState | null {
+  if (slot < 0 || slot >= slotCount(state)) return null;
+  if (!state.enhancers.some((e) => e.id === id)) return null;
+  const enhancers = state.enhancers.map((e) => {
+    if (e.id === id) return { ...e, slot };
+    if (e.slot === slot) return { ...e, slot: null };
+    return e;
+  });
+  return { ...state, enhancers };
+}
+
+export function unequipEnhancer(state: PlayerState, id: string): PlayerState | null {
+  if (!state.enhancers.some((e) => e.id === id)) return null;
+  return { ...state, enhancers: state.enhancers.map((e) => (e.id === id ? { ...e, slot: null } : e)) };
+}
+```
+
+- [ ] **Step 4: Дополнить `shared/src/index.ts`**
+
+```ts
+export * from './sim/enhancers';
+```
+
+- [ ] **Step 5: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 6: Коммит**
+
+```bash
+git add shared
+git commit -m "feat: enhancers — processing, merging, drill slots"
+```
+
+---
+
+### Task 5: Приказы со станции связи
+
+**Files:**
+- Create: `shared/src/sim/commands.ts`
+- Modify: `shared/src/index.ts`
+- Test: `shared/test/commands.test.ts`
+
+**Interfaces:**
+- Consumes: `oreKey`, `createPlayerState` из Task 2, `accrueEnergy`, `energyCapacity` из Task 3.
+- Produces:
+  - `generateCommand(state, rng, now, newId): Command`
+  - `acceptCommand(state, id, now): PlayerState | null`
+  - `trackProgress(prev, next): PlayerState`
+  - `claimCommand(state, id): PlayerState | null`
+  - `expireCommands(state, now): PlayerState`
+  - `commandIntervalMs(state): number`
+  - `commandSlots(state): number`
+
+- [ ] **Step 1: Написать падающий тест `shared/test/commands.test.ts`**
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { COMMAND_TTL_MS } from '../src/config';
+import { mulberry32 } from '../src/rng';
+import { acceptCommand, claimCommand, expireCommands, generateCommand, trackProgress } from '../src/sim/commands';
+import { createPlayerState, oreKey } from '../src/sim/mining';
+import type { Command, PlayerState } from '../src/types';
+
+function player(): PlayerState {
+  return createPlayerState('p1', 'Тест', 'crystal', 0);
+}
+
+describe('приказы', () => {
+  it('генерируются с целью в заданном диапазоне и наградой', () => {
+    const rng = mulberry32(11);
+    for (let i = 0; i < 40; i++) {
+      const command = generateCommand(player(), rng, 0, () => `c${i}`);
+      expect(command.target).toBeGreaterThan(0);
+      expect(command.rewardContribution).toBeGreaterThanOrEqual(1);
+      expect(command.rewardEnergy).toBeGreaterThanOrEqual(50);
+      expect(command.rewardEnergy).toBeLessThanOrEqual(300);
+      expect(command.expiresAt).toBe(COMMAND_TTL_MS);
+      expect(command.accepted).toBe(false);
+    }
+  });
+
+  it('приём стоит 20 энергии', () => {
+    const command = generateCommand(player(), mulberry32(1), 0, () => 'c1');
+    const state: PlayerState = { ...player(), energy: 100, energyAt: 0, commands: [command] };
+    const next = acceptCommand(state, 'c1', 0)!;
+    expect(next.energy).toBe(80);
+    expect(next.commands[0].accepted).toBe(true);
+  });
+
+  it('без энергии приказ не принять', () => {
+    const command = generateCommand(player(), mulberry32(1), 0, () => 'c1');
+    const state: PlayerState = { ...player(), energy: 5, energyAt: 0, commands: [command] };
+    expect(acceptCommand(state, 'c1', 0)).toBeNull();
+  });
+
+  it('прогресс считается по приросту добычи после принятия', () => {
+    const command: Command = {
+      id: 'c1',
+      kind: 'mine',
+      color: 'red',
+      oreLevel: 1,
+      target: 10,
+      progress: 0,
+      rewardContribution: 5,
+      rewardEnergy: 100,
+      expiresAt: 1_000_000,
+      accepted: true
+    };
+    const prev: PlayerState = { ...player(), commands: [command] };
+    const next: PlayerState = { ...prev, mined: { [oreKey(1, 'red')]: 6 } };
+    expect(trackProgress(prev, next).commands[0].progress).toBe(6);
+  });
+
+  it('награда выдаётся один раз и только по выполненному приказу', () => {
+    const command: Command = {
+      id: 'c1',
+      kind: 'mine',
+      color: 'red',
+      oreLevel: 1,
+      target: 10,
+      progress: 10,
+      rewardContribution: 5,
+      rewardEnergy: 100,
+      expiresAt: 1_000_000,
+      accepted: true
+    };
+    const state: PlayerState = { ...player(), energy: 0, energyAt: 0, commands: [command] };
+    const claimed = claimCommand(state, 'c1')!;
+    expect(claimed.contribution).toBe(5);
+    expect(claimed.energy).toBe(100);
+    expect(claimed.commands).toHaveLength(0);
+    expect(claimCommand(claimed, 'c1')).toBeNull();
+    const unfinished = { ...state, commands: [{ ...command, progress: 3 }] };
+    expect(claimCommand(unfinished, 'c1')).toBeNull();
+  });
+
+  it('просроченный приказ освобождает слот', () => {
+    const command = { ...generateCommand(player(), mulberry32(1), 0, () => 'c1'), expiresAt: 100 };
+    const state: PlayerState = { ...player(), commands: [command] };
+    expect(expireCommands(state, 200).commands).toHaveLength(0);
+    expect(expireCommands(state, 50).commands).toHaveLength(1);
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модуль `../src/sim/commands` не найден.
+
+- [ ] **Step 3: Написать `shared/src/sim/commands.ts`**
+
+```ts
+import {
+  BASE_COLORS,
+  COMMAND_ENERGY_COST,
+  COMMAND_REWARD_CONTRIBUTION_RATE,
+  COMMAND_REWARD_ENERGY,
+  COMMAND_TARGET_RANGE,
+  COMMAND_TTL_MS,
+  COMM_INTERVAL_MIN,
+  COMM_SLOTS,
+  ORE_LEVELS
+} from '../config';
+import type { Rng } from '../rng';
+import type { Command, CommandKind, OreLevel, PlayerState } from '../types';
+import { accrueEnergy, energyCapacity } from './base';
+import { oreKey } from './mining';
+
+const KINDS: CommandKind[] = ['mine', 'mineRare', 'process', 'deposit'];
+
+function between(rng: Rng, [min, max]: [number, number]): number {
+  return Math.floor(min + rng.next() * (max - min + 1));
+}
+
+export function commandIntervalMs(state: PlayerState): number {
+  return COMM_INTERVAL_MIN[state.structures.comm] * 60_000;
+}
+
+export function commandSlots(state: PlayerState): number {
+  return COMM_SLOTS[state.structures.comm];
+}
+
+export function generateCommand(state: PlayerState, rng: Rng, now: number, newId: () => string): Command {
+  const kind = KINDS[Math.floor(rng.next() * KINDS.length)];
+  const target = between(rng, COMMAND_TARGET_RANGE[kind]);
+  const topLevel = Math.min(state.drill + 1, ORE_LEVELS.length) as OreLevel;
+  const oreLevel = (1 + Math.floor(rng.next() * topLevel)) as OreLevel;
+  const color = kind === 'mine' ? BASE_COLORS[Math.floor(rng.next() * BASE_COLORS.length)] : null;
+  const rate =
+    COMMAND_REWARD_CONTRIBUTION_RATE[0] +
+    rng.next() * (COMMAND_REWARD_CONTRIBUTION_RATE[1] - COMMAND_REWARD_CONTRIBUTION_RATE[0]);
+  return {
+    id: newId(),
+    kind,
+    color,
+    oreLevel,
+    target,
+    progress: 0,
+    rewardContribution: Math.max(1, Math.floor(target * rate)),
+    rewardEnergy: between(rng, COMMAND_REWARD_ENERGY),
+    expiresAt: now + COMMAND_TTL_MS,
+    accepted: false
+  };
+}
+
+export function acceptCommand(state: PlayerState, id: string, now: number): PlayerState | null {
+  const command = state.commands.find((c) => c.id === id);
+  if (!command || command.accepted) return null;
+  const settled = accrueEnergy(state, now);
+  if (settled.energy < COMMAND_ENERGY_COST) return null;
+  return {
+    ...settled,
+    energy: settled.energy - COMMAND_ENERGY_COST,
+    commands: settled.commands.map((c) => (c.id === id ? { ...c, accepted: true } : c))
+  };
+}
+
+function delta(prev: PlayerState, next: PlayerState, key: string): number {
+  return (next.mined[key] ?? 0) - (prev.mined[key] ?? 0);
+}
+
+/** Начисляет прогресс принятым приказам по разнице между двумя состояниями. */
+export function trackProgress(prev: PlayerState, next: PlayerState): PlayerState {
+  if (next.commands.length === 0) return next;
+  const processedDelta = next.processed - prev.processed;
+  const depositedDelta = next.deposited - prev.deposited;
+  const commands = next.commands.map((command) => {
+    if (!command.accepted) return command;
+    let gain = 0;
+    if (command.kind === 'process') gain = processedDelta;
+    else if (command.kind === 'deposit') gain = depositedDelta;
+    else if (command.kind === 'mineRare') gain = delta(prev, next, oreKey(command.oreLevel ?? 1, 'rare'));
+    else if (command.color) gain = delta(prev, next, oreKey(command.oreLevel ?? 1, command.color));
+    return { ...command, progress: Math.min(command.target, command.progress + Math.max(0, gain)) };
+  });
+  return { ...next, commands };
+}
+
+export function claimCommand(state: PlayerState, id: string): PlayerState | null {
+  const command = state.commands.find((c) => c.id === id);
+  if (!command || !command.accepted || command.progress < command.target) return null;
+  return {
+    ...state,
+    energy: Math.min(energyCapacity(state), state.energy + command.rewardEnergy),
+    contribution: state.contribution + command.rewardContribution,
+    commands: state.commands.filter((c) => c.id !== id)
+  };
+}
+
+export function expireCommands(state: PlayerState, now: number): PlayerState {
+  const commands = state.commands.filter((c) => c.expiresAt > now);
+  return commands.length === state.commands.length ? state : { ...state, commands };
+}
+```
+
+- [ ] **Step 4: Дополнить `shared/src/index.ts`**
+
+```ts
+export * from './sim/commands';
+```
+
+- [ ] **Step 5: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 6: Коммит**
+
+```bash
+git add shared
+git commit -m "feat: faction commands — generation, acceptance, progress, rewards"
+```
+
+---
+
+### Task 6: Сервер — база данных и репозиторий состояния
+
+**Files:**
+- Create: `apps/server/package.json`, `apps/server/tsconfig.json`, `apps/server/src/db.ts`, `apps/server/src/repo.ts`
+- Test: `apps/server/test/repo.test.ts`
+
+**Interfaces:**
+- Consumes: `PlayerState`, `createPlayerState` из `@novus/shared`.
+- Produces:
+  - `openDb(path: string): Db`
+  - `createPlayer(db, id, platform, platformUid, name, faction, now): PlayerState`
+  - `findPlayerId(db, platform, platformUid): string | null`
+  - `load(db, id): PlayerState`
+  - `save(db, state): void`
+  - `createSession(db, token, playerId, now): void`
+  - `playerIdByToken(db, token): string | null`
+  - `newId(): string`
+
+- [ ] **Step 1: Создать `apps/server/package.json` и `apps/server/tsconfig.json`**
+
+```json
+{
+  "name": "@novus/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@novus/shared": "*",
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/express": "^4.17.21",
+    "@types/supertest": "^6.0.2",
+    "@types/ws": "^8.5.13",
+    "supertest": "^7.0.0"
+  }
+}
+```
+
+```json
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["src", "test"]
+}
+```
+
+- [ ] **Step 2: Написать падающий тест `apps/server/test/repo.test.ts`**
+
+```ts
+import { describe, expect, it } from 'vitest';
+import { createPlayerState, oreKey, type Enhancer, type PlayerState } from '@novus/shared';
+import { openDb } from '../src/db';
+import { createPlayer, createSession, findPlayerId, load, playerIdByToken, save } from '../src/repo';
+
+describe('репозиторий', () => {
+  it('создаёт игрока и читает его обратно', () => {
+    const db = openDb(':memory:');
+    const created = createPlayer(db, 'p1', 'dev', 'uid1', 'Старатель', 'vortex', 1000);
+    expect(load(db, 'p1')).toEqual(created);
+    expect(findPlayerId(db, 'dev', 'uid1')).toBe('p1');
+    expect(findPlayerId(db, 'vk', 'uid1')).toBeNull();
+  });
+
+  it('сохраняет руду, сооружения, усилители, приказы и оружие', () => {
+    const db = openDb(':memory:');
+    createPlayer(db, 'p1', 'dev', 'uid1', 'Старатель', 'crystal', 0);
+    const enhancer: Enhancer = { id: 'e1', type: 'might', level: 2, slot: 0 };
+    const state: PlayerState = {
+      ...createPlayerState('p1', 'Старатель', 'crystal', 0),
+      drill: 2,
+      pendingDrill: 3,
+      mined: { [oreKey(1, 'red')]: 150 },
+      stock: { [oreKey(1, 'red')]: 50 },
+      energy: 42.5,
+      structures: { storage: 2, reactor: 3, comm: 1, teleport: 4 },
+      enhancers: [enhancer],
+      commands: [
+        { id: 'c1', kind: 'mine', color: 'red', oreLevel: 1, target: 100, progress: 20, rewardContribution: 5, rewardEnergy: 100, expiresAt: 5000, accepted: true }
+      ],
+      contribution: 17,
+      processed: 30,
+      deposited: 200,
+      weapons: ['crystal-cutter'],
+      autoTap: false
+    };
+    save(db, state);
+    expect(load(db, 'p1')).toEqual(state);
+  });
+
+  it('сессия связывает токен с игроком', () => {
+    const db = openDb(':memory:');
+    createPlayer(db, 'p1', 'dev', 'uid1', 'Старатель', 'shadow', 0);
+    createSession(db, 'tok', 'p1', 0);
+    expect(playerIdByToken(db, 'tok')).toBe('p1');
+    expect(playerIdByToken(db, 'nope')).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 3: Запустить тест и убедиться, что он падает**
+
+Run: `npm install && npm test`
+Expected: FAIL — модуль `../src/db` не найден.
+
+- [ ] **Step 4: Написать `apps/server/src/db.ts`**
+
+```ts
+import Database from 'better-sqlite3';
+
+export type Db = Database.Database;
+
+export function openDb(path: string): Db {
+  const db = new Database(path);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS players (
+      id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      platform_uid TEXT NOT NULL,
+      name TEXT NOT NULL,
+      faction TEXT NOT NULL,
+      drill INTEGER NOT NULL DEFAULT 0,
+      pending_drill INTEGER NOT NULL DEFAULT 0,
+      energy REAL NOT NULL DEFAULT 0,
+      energy_at INTEGER NOT NULL,
+      auto_tap_at INTEGER NOT NULL,
+      last_command_at INTEGER NOT NULL,
+      auto_tap INTEGER NOT NULL DEFAULT 1,
+      contribution INTEGER NOT NULL DEFAULT 0,
+      processed INTEGER NOT NULL DEFAULT 0,
+      deposited INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      UNIQUE (platform, platform_uid)
+    );
+    CREATE TABLE IF NOT EXISTS ore (
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      level INTEGER NOT NULL,
+      color TEXT NOT NULL,
+      mined INTEGER NOT NULL DEFAULT 0,
+      stock INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (player_id, level, color)
+    );
+    CREATE TABLE IF NOT EXISTS structures (
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      structure TEXT NOT NULL,
+      level INTEGER NOT NULL,
+      PRIMARY KEY (player_id, structure)
+    );
+    CREATE TABLE IF NOT EXISTS enhancers (
+      id TEXT PRIMARY KEY,
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      level INTEGER NOT NULL,
+      slot INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS commands (
+      id TEXT PRIMARY KEY,
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      color TEXT,
+      ore_level INTEGER,
+      target INTEGER NOT NULL,
+      progress INTEGER NOT NULL,
+      reward_contribution INTEGER NOT NULL,
+      reward_energy INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      accepted INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS weapons (
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      weapon_id TEXT NOT NULL,
+      PRIMARY KEY (player_id, weapon_id)
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS factions (
+      id TEXT PRIMARY KEY,
+      pot INTEGER NOT NULL DEFAULT 0,
+      season_score INTEGER NOT NULL DEFAULT 0,
+      drill5_count INTEGER NOT NULL DEFAULT 0,
+      score_reached_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS season (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      state TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS chipwars (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ran_at INTEGER NOT NULL
+    );
+  `);
+  const insertFaction = db.prepare('INSERT OR IGNORE INTO factions (id) VALUES (?)');
+  for (const faction of ['crystal', 'vortex', 'shadow']) insertFaction.run(faction);
+  return db;
+}
+```
+
+- [ ] **Step 5: Написать `apps/server/src/repo.ts`**
+
+```ts
+import { randomUUID } from 'node:crypto';
+import {
+  ALL_COLORS,
+  ORE_LEVELS,
+  STRUCTURES,
+  createPlayerState,
+  oreKey,
+  type Command,
+  type Enhancer,
+  type FactionId,
+  type PlayerState
+} from '@novus/shared';
+import type { Db } from './db';
+
+export function newId(): string {
+  return randomUUID();
+}
+
+export function findPlayerId(db: Db, platform: string, platformUid: string): string | null {
+  const row = db.prepare('SELECT id FROM players WHERE platform = ? AND platform_uid = ?').get(platform, platformUid) as { id: string } | undefined;
+  return row?.id ?? null;
+}
+
+export function createPlayer(
+  db: Db,
+  id: string,
+  platform: string,
+  platformUid: string,
+  name: string,
+  faction: FactionId,
+  now: number
+): PlayerState {
+  const state = createPlayerState(id, name, faction, now);
+  db.transaction(() => {
+    db.prepare(
+      `INSERT INTO players (id, platform, platform_uid, name, faction, energy_at, auto_tap_at, last_command_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, platform, platformUid, name, faction, now, now, now, now);
+    save(db, state);
+  })();
+  return state;
+}
+
+export function load(db: Db, id: string): PlayerState {
+  const row = db.prepare('SELECT * FROM players WHERE id = ?').get(id) as any;
+  if (!row) throw new Error(`player not found: ${id}`);
+  const mined: Record<string, number> = {};
+  const stock: Record<string, number> = {};
+  for (const ore of db.prepare('SELECT level, color, mined, stock FROM ore WHERE player_id = ?').all(id) as any[]) {
+    mined[oreKey(ore.level, ore.color)] = ore.mined;
+    stock[oreKey(ore.level, ore.color)] = ore.stock;
+  }
+  const structures = { storage: 1, reactor: 1, comm: 1, teleport: 1 };
+  for (const s of db.prepare('SELECT structure, level FROM structures WHERE player_id = ?').all(id) as any[]) {
+    structures[s.structure as keyof typeof structures] = s.level;
+  }
+  const enhancers: Enhancer[] = (db.prepare('SELECT id, type, level, slot FROM enhancers WHERE player_id = ?').all(id) as any[]).map((e) => ({
+    id: e.id,
+    type: e.type,
+    level: e.level,
+    slot: e.slot ?? null
+  }));
+  const commands: Command[] = (db.prepare('SELECT * FROM commands WHERE player_id = ?').all(id) as any[]).map((c) => ({
+    id: c.id,
+    kind: c.kind,
+    color: c.color ?? null,
+    oreLevel: c.ore_level ?? null,
+    target: c.target,
+    progress: c.progress,
+    rewardContribution: c.reward_contribution,
+    rewardEnergy: c.reward_energy,
+    expiresAt: c.expires_at,
+    accepted: Boolean(c.accepted)
+  }));
+  const weapons = (db.prepare('SELECT weapon_id FROM weapons WHERE player_id = ?').all(id) as any[]).map((w) => w.weapon_id as string);
+  return {
+    id: row.id,
+    name: row.name,
+    faction: row.faction,
+    drill: row.drill,
+    pendingDrill: row.pending_drill,
+    mined,
+    stock,
+    energy: row.energy,
+    energyAt: row.energy_at,
+    autoTapAt: row.auto_tap_at,
+    lastCommandAt: row.last_command_at,
+    structures,
+    enhancers,
+    commands,
+    contribution: row.contribution,
+    processed: row.processed,
+    deposited: row.deposited,
+    weapons,
+    autoTap: Boolean(row.auto_tap)
+  };
+}
+
+export function save(db: Db, state: PlayerState): void {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE players SET name = ?, drill = ?, pending_drill = ?, energy = ?, energy_at = ?, auto_tap_at = ?, last_command_at = ?,
+       auto_tap = ?, contribution = ?, processed = ?, deposited = ? WHERE id = ?`
+    ).run(
+      state.name,
+      state.drill,
+      state.pendingDrill,
+      state.energy,
+      state.energyAt,
+      state.autoTapAt,
+      state.lastCommandAt,
+      state.autoTap ? 1 : 0,
+      state.contribution,
+      state.processed,
+      state.deposited,
+      state.id
+    );
+    db.prepare('DELETE FROM ore WHERE player_id = ?').run(state.id);
+    const insertOre = db.prepare('INSERT INTO ore (player_id, level, color, mined, stock) VALUES (?, ?, ?, ?, ?)');
+    for (const level of ORE_LEVELS) {
+      for (const color of ALL_COLORS) {
+        const key = oreKey(level, color);
+        const mined = state.mined[key] ?? 0;
+        const stock = state.stock[key] ?? 0;
+        if (mined > 0 || stock > 0) insertOre.run(state.id, level, color, mined, stock);
+      }
+    }
+    db.prepare('DELETE FROM structures WHERE player_id = ?').run(state.id);
+    const insertStructure = db.prepare('INSERT INTO structures (player_id, structure, level) VALUES (?, ?, ?)');
+    for (const structure of STRUCTURES) insertStructure.run(state.id, structure, state.structures[structure]);
+    db.prepare('DELETE FROM enhancers WHERE player_id = ?').run(state.id);
+    const insertEnhancer = db.prepare('INSERT INTO enhancers (id, player_id, type, level, slot) VALUES (?, ?, ?, ?, ?)');
+    for (const e of state.enhancers) insertEnhancer.run(e.id, state.id, e.type, e.level, e.slot);
+    db.prepare('DELETE FROM commands WHERE player_id = ?').run(state.id);
+    const insertCommand = db.prepare(
+      `INSERT INTO commands (id, player_id, kind, color, ore_level, target, progress, reward_contribution, reward_energy, expires_at, accepted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const c of state.commands) {
+      insertCommand.run(c.id, state.id, c.kind, c.color, c.oreLevel, c.target, c.progress, c.rewardContribution, c.rewardEnergy, c.expiresAt, c.accepted ? 1 : 0);
+    }
+    db.prepare('DELETE FROM weapons WHERE player_id = ?').run(state.id);
+    const insertWeapon = db.prepare('INSERT INTO weapons (player_id, weapon_id) VALUES (?, ?)');
+    for (const weapon of state.weapons) insertWeapon.run(state.id, weapon);
+  })();
+}
+
+export function createSession(db: Db, token: string, playerId: string, now: number): void {
+  db.prepare('INSERT INTO sessions (token, player_id, created_at) VALUES (?, ?, ?)').run(token, playerId, now);
+}
+
+export function playerIdByToken(db: Db, token: string): string | null {
+  const row = db.prepare('SELECT player_id FROM sessions WHERE token = ?').get(token) as { player_id: string } | undefined;
+  return row?.player_id ?? null;
+}
+```
+
+- [ ] **Step 6: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 7: Коммит**
+
+```bash
+git add apps/server package.json package-lock.json
+git commit -m "feat: sqlite schema and player state repository"
+```
+
+---
+
+### Task 7: Сервер — авторизация VK, Telegram и режим разработки
+
+**Files:**
+- Create: `apps/server/src/auth.ts`, `apps/server/src/config.ts`
+- Test: `apps/server/test/auth.test.ts`
+
+**Interfaces:**
+- Consumes: `repo` из Task 6.
+- Produces:
+  - `ServerConfig { tgBotToken; vkAppSecret; desantSecret; secondGameUrl }`
+  - `configFromEnv(env): ServerConfig`
+  - `verifyTelegram(initData, botToken): { id; name } | null`
+  - `verifyVk(params, secret): { id; name } | null`
+  - `authenticate(db, config, payload, now): { token; state; isNew }`
+
+- [ ] **Step 1: Написать падающий тест `apps/server/test/auth.test.ts`**
+
+```ts
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { authenticate, verifyTelegram, verifyVk } from '../src/auth';
+import type { ServerConfig } from '../src/config';
+import { openDb } from '../src/db';
+
+const config: ServerConfig = { tgBotToken: 'bot-token', vkAppSecret: 'vk-secret', desantSecret: 'desant', secondGameUrl: '' };
+
+function telegramInitData(botToken: string, user: object, authDate = 1700000000): string {
+  const fields = new URLSearchParams({ auth_date: String(authDate), query_id: 'q1', user: JSON.stringify(user) });
+  const dataCheck = [...fields.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const hash = createHmac('sha256', secret).update(dataCheck).digest('hex');
+  fields.set('hash', hash);
+  return fields.toString();
+}
+
+describe('telegram', () => {
+  it('принимает корректную подпись', () => {
+    const initData = telegramInitData(config.tgBotToken, { id: 42, first_name: 'Иван', last_name: 'Петров' });
+    expect(verifyTelegram(initData, config.tgBotToken)).toEqual({ id: '42', name: 'Иван Петров' });
+  });
+
+  it('отклоняет чужую подпись', () => {
+    const initData = telegramInitData('other-token', { id: 42, first_name: 'Иван' });
+    expect(verifyTelegram(initData, config.tgBotToken)).toBeNull();
+  });
+});
+
+describe('vk', () => {
+  it('принимает корректную подпись', () => {
+    const params = new URLSearchParams({ vk_app_id: '51800000', vk_is_app_user: '1', vk_language: 'ru', vk_user_id: '777', vk_ts: '1700000000' });
+    const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    const sign = createHmac('sha256', config.vkAppSecret).update(query).digest('base64url');
+    params.set('sign', sign);
+    expect(verifyVk(params, config.vkAppSecret)).toEqual({ id: '777', name: 'Игрок 777' });
+  });
+
+  it('отклоняет подпись с чужим секретом', () => {
+    const params = new URLSearchParams({ vk_app_id: '1', vk_user_id: '5' });
+    params.set('sign', createHmac('sha256', 'wrong').update('vk_app_id=1&vk_user_id=5').digest('base64url'));
+    expect(verifyVk(params, config.vkAppSecret)).toBeNull();
+  });
+});
+
+describe('вход', () => {
+  it('создаёт игрока при первом входе и выдаёт токен', () => {
+    const db = openDb(':memory:');
+    const first = authenticate(db, config, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'crystal' }, 0);
+    expect(first.isNew).toBe(true);
+    expect(first.state.faction).toBe('crystal');
+    const second = authenticate(db, config, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'vortex' }, 0);
+    expect(second.isNew).toBe(false);
+    expect(second.state.id).toBe(first.state.id);
+    expect(second.state.faction).toBe('crystal');
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модуль `../src/auth` не найден.
+
+- [ ] **Step 3: Написать `apps/server/src/config.ts` и `apps/server/src/auth.ts`**
+
+```ts
+// apps/server/src/config.ts
+export interface ServerConfig {
+  tgBotToken: string;
+  vkAppSecret: string;
+  desantSecret: string;
+  secondGameUrl: string;
+}
+
+export function configFromEnv(env: NodeJS.ProcessEnv): ServerConfig {
+  return {
+    tgBotToken: env.TG_BOT_TOKEN ?? '',
+    vkAppSecret: env.VK_APP_SECRET ?? '',
+    desantSecret: env.DESANT_SECRET ?? '',
+    secondGameUrl: env.SECOND_GAME_URL ?? ''
+  };
+}
+```
+
+```ts
+// apps/server/src/auth.ts
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { FactionId, PlayerState } from '@novus/shared';
+import type { ServerConfig } from './config';
+import type { Db } from './db';
+import { createPlayer, createSession, findPlayerId, load, newId } from './repo';
+
+export interface AuthPayload {
+  platform: 'tg' | 'vk' | 'dev';
+  initData?: string;
+  vkParams?: string;
+  devUid?: string;
+  name?: string;
+  faction?: FactionId;
+}
+
+export interface Identity {
+  id: string;
+  name: string;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function verifyTelegram(initData: string, botToken: string): Identity | null {
+  if (!botToken) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash) return null;
+  params.delete('hash');
+  const dataCheck = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const expected = createHmac('sha256', secret).update(dataCheck).digest('hex');
+  if (!safeEqual(hash, expected)) return null;
+  const user = params.get('user');
+  if (!user) return null;
+  const parsed = JSON.parse(user) as { id: number | string; first_name?: string; last_name?: string };
+  const name = [parsed.first_name, parsed.last_name].filter(Boolean).join(' ').trim();
+  return { id: String(parsed.id), name: name || `Игрок ${parsed.id}` };
+}
+
+export function verifyVk(params: URLSearchParams, secret: string): Identity | null {
+  if (!secret) return null;
+  const sign = params.get('sign');
+  const userId = params.get('vk_user_id');
+  if (!sign || !userId) return null;
+  const query = [...params.entries()]
+    .filter(([key]) => key !== 'sign')
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join('&');
+  const expected = createHmac('sha256', secret).update(query).digest('base64url');
+  if (!safeEqual(sign, expected)) return null;
+  return { id: userId, name: `Игрок ${userId}` };
+}
+
+export function authenticate(
+  db: Db,
+  config: ServerConfig,
+  payload: AuthPayload,
+  now: number
+): { token: string; state: PlayerState; isNew: boolean } {
+  let identity: Identity | null = null;
+  if (payload.platform === 'tg') identity = payload.initData ? verifyTelegram(payload.initData, config.tgBotToken) : null;
+  else if (payload.platform === 'vk') identity = payload.vkParams ? verifyVk(new URLSearchParams(payload.vkParams), config.vkAppSecret) : null;
+  else if (payload.devUid) identity = { id: payload.devUid, name: payload.name?.trim() || 'Старатель' };
+  if (!identity) throw new Error('unauthorized');
+
+  const platform = payload.platform;
+  let playerId = findPlayerId(db, platform, identity.id);
+  let isNew = false;
+  if (!playerId) {
+    const faction = payload.faction;
+    if (!faction) throw new Error('faction required');
+    playerId = newId();
+    createPlayer(db, playerId, platform, identity.id, identity.name, faction, now);
+    isNew = true;
+  }
+  const token = randomBytes(32).toString('hex');
+  createSession(db, token, playerId, now);
+  return { token, state: load(db, playerId), isNew };
+}
+```
+
+- [ ] **Step 4: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 5: Коммит**
+
+```bash
+git add apps/server
+git commit -m "feat: vk, telegram and dev authentication"
+```
+---
+
+### Task 8: Сервер — приложение, /api/state и /api/mine
+
+**Files:**
+- Create: `apps/server/src/app.ts`, `apps/server/src/actions.ts`, `apps/server/src/limiter.ts`, `apps/server/src/index.ts`
+- Test: `apps/server/test/mine.test.ts`
+
+**Interfaces:**
+- Consumes: `repo` (Task 6), `authenticate` (Task 7), симулятор (Tasks 2–5).
+- Produces:
+  - `createApp(ctx: AppContext): express.Express`
+  - `AppContext { db; config; rng; now; hub; limiter }`
+  - `Hub { broadcast(message): void; add(token, socket): void }`
+  - `TokenBucket.take(key, requested, now): number`
+  - `settle(state, now, rng): PlayerState` — авто-тапы, истечение приказов, прогресс, ожидающий бур
+  - HTTP: `POST /api/auth`, `GET /api/state`, `POST /api/mine`
+
+- [ ] **Step 1: Написать падающий тест `apps/server/test/mine.test.ts`**
+
+```ts
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { mulberry32 } from '@novus/shared';
+import { createApp } from '../src/app';
+import { openDb } from '../src/db';
+import { TokenBucket } from '../src/limiter';
+
+function setup() {
+  const db = openDb(':memory:');
+  let clock = 0;
+  const app = createApp({
+    db,
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '' },
+    rng: mulberry32(123),
+    now: () => clock,
+    hub: { broadcast() {}, add() {} },
+    limiter: new TokenBucket(20)
+  });
+  return { app, tick: (ms: number) => { clock += ms; } };
+}
+
+async function login(app: any) {
+  const res = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'dev-1', name: 'Тест', faction: 'crystal' });
+  expect(res.status).toBe(200);
+  return res.body.token as string;
+}
+
+describe('вход и состояние', () => {
+  it('без токена /api/state отвечает 401', async () => {
+    const { app } = setup();
+    expect((await request(app).get('/api/state')).status).toBe(401);
+  });
+
+  it('после входа отдаёт состояние игрока', async () => {
+    const { app } = setup();
+    const token = await login(app);
+    const res = await request(app).get('/api/state').set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.player.faction).toBe('crystal');
+    expect(res.body.player.structures.storage).toBe(1);
+  });
+
+  it('первый вход без фракции отклоняется', async () => {
+    const { app } = setup();
+    const res = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'new', name: 'Тест' });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('добыча', () => {
+  it('пачка тапов возвращает добычу и пополняет хранилище', async () => {
+    const { app } = setup();
+    const token = await login(app);
+    const res = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 10 });
+    expect(res.status).toBe(200);
+    expect(res.body.drops.length).toBeGreaterThanOrEqual(10);
+    expect(res.body.accepted).toBe(10);
+    const total = Object.values(res.body.player.stock as Record<string, number>).reduce((a, b) => a + b, 0);
+    expect(total).toBeGreaterThanOrEqual(10);
+  });
+
+  it('больше 20 тапов в секунду отклоняется', async () => {
+    const { app } = setup();
+    const token = await login(app);
+    const res = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 30 });
+    expect(res.status).toBe(429);
+  });
+
+  it('после секунды ожидания лимит восстанавливается', async () => {
+    const { app, tick } = setup();
+    const token = await login(app);
+    await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 20 });
+    tick(1000);
+    const res = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 20 });
+    expect(res.status).toBe(200);
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модуль `../src/app` не найден.
+
+- [ ] **Step 3: Написать `apps/server/src/limiter.ts`**
+
+```ts
+export class TokenBucket {
+  private readonly buckets = new Map<string, { tokens: number; at: number }>();
+
+  constructor(private readonly ratePerSecond: number) {}
+
+  /** Сколько тапов можно принять сейчас. Если меньше запрошенного — запрос отклоняется. */
+  take(key: string, requested: number, now: number): number {
+    const current = this.buckets.get(key) ?? { tokens: this.ratePerSecond, at: now };
+    const refilled = Math.min(this.ratePerSecond, current.tokens + ((now - current.at) / 1000) * this.ratePerSecond);
+    const available = Math.floor(refilled);
+    if (requested > available) {
+      this.buckets.set(key, { tokens: refilled, at: now });
+      return available;
+    }
+    this.buckets.set(key, { tokens: refilled - requested, at: now });
+    return requested;
+  }
+}
+```
+
+- [ ] **Step 4: Написать `apps/server/src/actions.ts`**
+
+```ts
+import { applyAutoTaps, expireCommands, syncPendingDrill, trackProgress, type PlayerState, type Rng } from '@novus/shared';
+
+/** Приводит состояние к текущему моменту: энергия, авто-тапы, истёкшие приказы, ожидающий бур. */
+export function settle(state: PlayerState, now: number, rng: Rng): PlayerState {
+  const auto = applyAutoTaps(state, now, rng);
+  const expired = expireCommands(auto.state, now);
+  return syncPendingDrill(trackProgress(state, expired));
+}
+```
+
+- [ ] **Step 5: Написать `apps/server/src/app.ts`**
+
+```ts
+import express, { type Request, type Response } from 'express';
+import { MAX_TAP_BATCH, applyTap, rollTap, type PlayerState, type Rng, type TapDrop } from '@novus/shared';
+import { settle } from './actions';
+import { authenticate, type AuthPayload } from './auth';
+import type { ServerConfig } from './config';
+import type { Db } from './db';
+import { TokenBucket } from './limiter';
+import { load, playerIdByToken, save } from './repo';
+
+export interface Hub {
+  broadcast(message: object): void;
+  add(token: string, socket: unknown): void;
+}
+
+export interface AppContext {
+  db: Db;
+  config: ServerConfig;
+  rng: Rng;
+  now: () => number;
+  hub: Hub;
+  limiter: TokenBucket;
+}
+
+export function createApp(ctx: AppContext): express.Express {
+  const app = express();
+  app.use(express.json({ limit: '64kb' }));
+
+  app.post('/api/auth', (req: Request, res: Response) => {
+    try {
+      const result = authenticate(ctx.db, ctx.config, req.body as AuthPayload, ctx.now());
+      res.json({ token: result.token, player: result.state, isNew: result.isNew });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'error';
+      res.status(message === 'faction required' ? 400 : 401).json({ error: message });
+    }
+  });
+
+  app.use('/api', (req: Request, res: Response, next) => {
+    const header = req.header('authorization') ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    const playerId = token ? playerIdByToken(ctx.db, token) : null;
+    if (!playerId) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    (req as any).playerId = playerId;
+    (req as any).token = token;
+    next();
+  });
+
+  app.get('/api/state', (req: Request, res: Response) => {
+    const state = settle(load(ctx.db, (req as any).playerId), ctx.now(), ctx.rng);
+    save(ctx.db, state);
+    res.json({ player: state, serverTime: ctx.now() });
+  });
+
+  app.post('/api/mine', (req: Request, res: Response) => {
+    const playerId = (req as any).playerId as string;
+    const now = ctx.now();
+    const requested = Math.floor(Number(req.body?.taps ?? 0));
+    if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_TAP_BATCH) {
+      res.status(400).json({ error: 'bad taps' });
+      return;
+    }
+    let state = settle(load(ctx.db, playerId), now, ctx.rng);
+    const allowed = ctx.limiter.take(playerId, requested, now);
+    if (allowed < requested) {
+      save(ctx.db, state);
+      res.status(429).json({ error: 'rate limit', allowed });
+      return;
+    }
+    const drops: TapDrop[] = [];
+    for (let i = 0; i < allowed; i++) {
+      const result = rollTap(state, ctx.rng);
+      state = applyTap(state, result);
+      drops.push(result.base);
+      if (result.rare) drops.push(result.rare);
+    }
+    state = settle(state, now, ctx.rng);
+    save(ctx.db, state);
+    res.json({ player: state, drops, accepted: allowed });
+  });
+
+  return app;
+}
+```
+
+- [ ] **Step 6: Написать `apps/server/src/index.ts`**
+
+```ts
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { TAP_RATE_LIMIT, mulberry32 } from '@novus/shared';
+import { createApp, type AppContext } from './app';
+import { configFromEnv } from './config';
+import { openDb } from './db';
+import { TokenBucket } from './limiter';
+
+const dbPath = process.env.DB_PATH ?? 'data/novus.sqlite';
+mkdirSync(dirname(dbPath), { recursive: true });
+
+const ctx: AppContext = {
+  db: openDb(dbPath),
+  config: configFromEnv(process.env),
+  rng: mulberry32(Date.now()),
+  now: () => Date.now(),
+  hub: { broadcast() {}, add() {} },
+  limiter: new TokenBucket(TAP_RATE_LIMIT)
+};
+
+const app = createApp(ctx);
+const port = Number(process.env.PORT ?? 3000);
+app.listen(port, () => console.log(`novus server on :${port}`));
+```
+
+- [ ] **Step 7: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 8: Коммит**
+
+```bash
+git add apps/server
+git commit -m "feat: express app with auth, state and mining endpoints"
+```
+
+---
+
+### Task 9: Сервер — база, телепорт, переработка, усилители, приказы
+
+**Files:**
+- Create: `apps/server/src/chipwar.ts`
+- Modify: `apps/server/src/app.ts`
+- Test: `apps/server/test/base.test.ts`
+
+**Interfaces:**
+- Consumes: всё из Tasks 3–5 и 8.
+- Produces:
+  - `isDepositWindow(now): boolean`, `nextChipWarAt(from): number`
+  - `act(req, res, apply)` — общий обработчик действий
+  - маршруты `POST /api/upgrade`, `POST /api/teleport/send`, `POST /api/teleport/receive-drill`, `POST /api/process`, `POST /api/merge`, `POST /api/equip`, `POST /api/unequip`, `GET /api/commands`, `POST /api/commands/accept`, `POST /api/commands/claim`, `POST /api/autotap`, `POST /api/buy-weapon`
+
+- [ ] **Step 1: Написать падающий тест `apps/server/test/base.test.ts`**
+
+```ts
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { mulberry32, oreKey, type PlayerState } from '@novus/shared';
+import { createApp } from '../src/app';
+import { openDb } from '../src/db';
+import { TokenBucket } from '../src/limiter';
+import { load, save } from '../src/repo';
+
+function setup() {
+  const db = openDb(':memory:');
+  let clock = 0;
+  const app = createApp({
+    db,
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '' },
+    rng: mulberry32(5),
+    now: () => clock,
+    hub: { broadcast() {}, add() {} },
+    limiter: new TokenBucket(20)
+  });
+  return { app, db, tick: (ms: number) => { clock += ms; } };
+}
+
+async function login(app: any, db: any, patch: Partial<PlayerState> = {}) {
+  const res = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'dev-1', name: 'Тест', faction: 'crystal' });
+  const player = load(db, res.body.player.id);
+  save(db, { ...player, ...patch });
+  return res.body.token as string;
+}
+
+describe('база и телепорт', () => {
+  it('прокачка хранилища списывает чёрную руду', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { stock: { [oreKey(1, 'black')]: 120 } });
+    const res = await request(app).post('/api/upgrade').set('Authorization', `Bearer ${token}`).send({ structure: 'storage' });
+    expect(res.status).toBe(200);
+    expect(res.body.player.structures.storage).toBe(2);
+  });
+
+  it('без руды прокачка отвечает 400', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db);
+    const res = await request(app).post('/api/upgrade').set('Authorization', `Bearer ${token}`).send({ structure: 'storage' });
+    expect(res.status).toBe(400);
+  });
+
+  it('приём бура работает за энергию', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { pendingDrill: 1, energy: 150 });
+    const res = await request(app).post('/api/teleport/receive-drill').set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.player.drill).toBe(1);
+  });
+
+  it('отправка руды вне окна ЧВ отвечает 403', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { stock: { [oreKey(1, 'red')]: 100 }, energy: 500 });
+    const res = await request(app).post('/api/teleport/send').set('Authorization', `Bearer ${token}`).send({ amount: 100 });
+    expect(res.status).toBe(403);
+  });
+
+  it('авто-тап выключается и включается', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db);
+    const off = await request(app).post('/api/autotap').set('Authorization', `Bearer ${token}`).send({ on: false });
+    expect(off.body.player.autoTap).toBe(false);
+  });
+});
+
+describe('усилители и приказы', () => {
+  it('переработка списывает руду и иногда даёт усилитель', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { stock: { [oreKey(1, 'red')]: 500 } });
+    let made = 0;
+    for (let i = 0; i < 20; i++) {
+      const res = await request(app).post('/api/process').set('Authorization', `Bearer ${token}`).send({ level: 1, color: 'red' });
+      expect(res.status).toBe(200);
+      if (res.body.enhancer) made++;
+    }
+    expect(made).toBeGreaterThan(0);
+  });
+
+  it('приказ принимается, выполняется и награда выдаётся', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, {
+      energy: 100,
+      commands: [
+        { id: 'c1', kind: 'process', color: null, oreLevel: null, target: 20, progress: 0, rewardContribution: 5, rewardEnergy: 100, expiresAt: 10_000_000, accepted: false }
+      ],
+      stock: { [oreKey(1, 'red')]: 100 }
+    });
+    const accepted = await request(app).post('/api/commands/accept').set('Authorization', `Bearer ${token}`).send({ id: 'c1' });
+    expect(accepted.status).toBe(200);
+    await request(app).post('/api/process').set('Authorization', `Bearer ${token}`).send({ level: 1, color: 'red' });
+    await request(app).post('/api/process').set('Authorization', `Bearer ${token}`).send({ level: 1, color: 'red' });
+    const claimed = await request(app).post('/api/commands/claim').set('Authorization', `Bearer ${token}`).send({ id: 'c1' });
+    expect(claimed.status).toBe(200);
+    expect(claimed.body.player.contribution).toBe(5);
+    expect(claimed.body.player.commands).toHaveLength(0);
+  });
+
+  it('покупка оружия списывает вклад', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { contribution: 150 });
+    const res = await request(app).post('/api/buy-weapon').set('Authorization', `Bearer ${token}`).send({ weaponId: 'crystal-cutter' });
+    expect(res.status).toBe(200);
+    expect(res.body.player.weapons).toContain('crystal-cutter');
+    expect(res.body.player.contribution).toBe(50);
+  });
+
+  it('чужое оружие купить нельзя', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { contribution: 1000 });
+    const res = await request(app).post('/api/buy-weapon').set('Authorization', `Bearer ${token}`).send({ weaponId: 'vortex-blade' });
+    expect(res.status).toBe(400);
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — маршруты отвечают 404.
+
+- [ ] **Step 3: Создать `apps/server/src/chipwar.ts`**
+
+```ts
+import { CHIPWAR_HOUR_UTC, CHIPWAR_MINUTE_UTC, DEPOSIT_WINDOW_MS } from '@novus/shared';
+
+/** Момент ближайшей ЧВ после `from`. */
+export function nextChipWarAt(from: number): number {
+  const date = new Date(from);
+  const candidate = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), CHIPWAR_HOUR_UTC, CHIPWAR_MINUTE_UTC, 0, 0);
+  return candidate > from ? candidate : candidate + 24 * 3600 * 1000;
+}
+
+/** Окно сдачи открыто за 3 часа до ЧВ. */
+export function isDepositWindow(now: number): boolean {
+  const next = nextChipWarAt(now);
+  return now >= next - DEPOSIT_WINDOW_MS && now < next;
+}
+```
+
+- [ ] **Step 4: Добавить в `apps/server/src/app.ts` обработчик действий и маршруты**
+
+Добавить импорты в начало файла:
+
+```ts
+import {
+  MAX_TAP_BATCH,
+  WEAPONS,
+  acceptCommand,
+  applyTap,
+  claimCommand,
+  commandIntervalMs,
+  commandSlots,
+  equipEnhancer,
+  generateCommand,
+  mergeEnhancers,
+  processOre,
+  receiveDrill,
+  rollTap,
+  sendOre,
+  setAutoTap,
+  unequipEnhancer,
+  upgradeStructure,
+  type OreColor,
+  type OreLevel,
+  type PlayerState,
+  type Rng,
+  type StructureId,
+  type TapDrop
+} from '@novus/shared';
+import { isDepositWindow, nextChipWarAt } from './chipwar';
+import { newId } from './repo';
+```
+
+Добавить перед `return app;`:
+
+```ts
+  /** Общий обработчик: загрузить, привести к текущему моменту, применить действие, сохранить. */
+  function act(
+    req: Request,
+    res: Response,
+    apply: (state: PlayerState, body: any, now: number) => PlayerState | { state: PlayerState; data: object } | null
+  ): void {
+    const playerId = (req as any).playerId as string;
+    const now = ctx.now();
+    const before = settle(load(ctx.db, playerId), now, ctx.rng);
+    const result = apply(before, req.body ?? {}, now);
+    if (!result) {
+      save(ctx.db, before);
+      res.status(400).json({ error: 'invalid action' });
+      return;
+    }
+    const isWrapped = typeof result === 'object' && 'state' in result;
+    const state = isWrapped ? (result as { state: PlayerState }).state : (result as PlayerState);
+    const data = isWrapped ? (result as { data: object }).data : {};
+    const tracked = settle(state, now, ctx.rng);
+    save(ctx.db, tracked);
+    res.json({ player: tracked, ...data });
+  }
+
+  app.post('/api/upgrade', (req, res) => act(req, res, (state, body) => upgradeStructure(state, body.structure as StructureId)));
+
+  app.post('/api/teleport/send', (req, res) => {
+    if (!isDepositWindow(ctx.now())) {
+      res.status(403).json({ error: 'deposit window closed' });
+      return;
+    }
+    act(req, res, (state, body, now) => sendOre(state, Number(body.amount ?? 0), now));
+  });
+
+  app.post('/api/teleport/receive-drill', (req, res) => act(req, res, (state, _body, now) => receiveDrill(state, now)));
+
+  app.post('/api/process', (req, res) =>
+    act(req, res, (state, body) => {
+      const result = processOre(state, body.level as OreLevel, body.color as OreColor, ctx.rng, newId);
+      return { state: result.state, data: { enhancer: result.enhancer } };
+    })
+  );
+
+  app.post('/api/merge', (req, res) => act(req, res, (state, body) => mergeEnhancers(state, String(body.a), String(body.b))));
+  app.post('/api/equip', (req, res) => act(req, res, (state, body) => equipEnhancer(state, Number(body.slot), String(body.id))));
+  app.post('/api/unequip', (req, res) => act(req, res, (state, body) => unequipEnhancer(state, String(body.id))));
+  app.post('/api/autotap', (req, res) => act(req, res, (state, body) => setAutoTap(state, Boolean(body.on))));
+
+  app.get('/api/commands', (req, res) => {
+    const playerId = (req as any).playerId as string;
+    const now = ctx.now();
+    let state = settle(load(ctx.db, playerId), now, ctx.rng);
+    if (state.commands.length < commandSlots(state) && now - state.lastCommandAt >= commandIntervalMs(state)) {
+      state = { ...state, lastCommandAt: now, commands: [...state.commands, generateCommand(state, ctx.rng, now, newId)] };
+    }
+    save(ctx.db, state);
+    res.json({ player: state, commands: state.commands, slots: commandSlots(state) });
+  });
+
+  app.post('/api/commands/accept', (req, res) => act(req, res, (state, body, now) => acceptCommand(state, String(body.id), now)));
+  app.post('/api/commands/claim', (req, res) => act(req, res, (state, body) => claimCommand(state, String(body.id))));
+
+  app.post('/api/buy-weapon', (req, res) =>
+    act(req, res, (state, body) => {
+      const weapon = WEAPONS.find((w) => w.id === body.weaponId && w.faction === state.faction);
+      if (!weapon) return null;
+      if (state.weapons.includes(weapon.id) || state.contribution < weapon.cost) return null;
+      return { ...state, weapons: [...state.weapons, weapon.id], contribution: state.contribution - weapon.cost };
+    })
+  );
+```
+
+- [ ] **Step 5: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 6: Коммит**
+
+```bash
+git add apps/server
+git commit -m "feat: base, teleport, processing, enhancers, commands and weapons endpoints"
+```
+
+---
+
+### Task 10: Сервер — фракции, ЧВ, сезон, жетон десанта, WebSocket
+
+**Files:**
+- Create: `apps/server/src/factions.ts`, `apps/server/src/season.ts`, `apps/server/src/desant.ts`, `apps/server/src/ws.ts`
+- Modify: `apps/server/src/app.ts`, `apps/server/src/index.ts`
+- Test: `apps/server/test/season.test.ts`
+
+**Interfaces:**
+- Consumes: `chipwar.ts` (Task 9), `repo`, `AppContext`.
+- Produces:
+  - `addToPot(db, faction, units): void`, `read(db): FactionRow[]`
+  - `start(db, now)`, `readSeason(db)`, `ranking(db): RankRow[]`, `runChipWar(db, now)`, `checkFinal(db, now)`
+  - `makeDesantToken(player, rank, secret, now): string`, `verifyDesantToken(token, secret): DesantPayload | null`
+  - `createHub(server): Hub`
+  - HTTP: `GET /api/faction`, `GET /api/season`, `GET /api/desant`
+
+- [ ] **Step 1: Написать падающий тест `apps/server/test/season.test.ts`**
+
+```ts
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import { createPlayerState, mulberry32, oreKey } from '@novus/shared';
+import { createApp } from '../src/app';
+import { nextChipWarAt } from '../src/chipwar';
+import { makeDesantToken, verifyDesantToken } from '../src/desant';
+import { openDb } from '../src/db';
+import { addToPot, read } from '../src/factions';
+import { TokenBucket } from '../src/limiter';
+import { load, save } from '../src/repo';
+import { checkFinal, ranking, runChipWar, start } from '../src/season';
+
+function setup() {
+  const db = openDb(':memory:');
+  let clock = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const app = createApp({
+    db,
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 'secret', secondGameUrl: '' },
+    rng: mulberry32(5),
+    now: () => clock,
+    hub: { broadcast() {}, add() {} },
+    limiter: new TokenBucket(20)
+  });
+  return { app, db, setClock: (ms: number) => { clock = ms; }, clock: () => clock };
+}
+
+describe('чип-война и сезон', () => {
+  it('ЧВ переносит котёл в сезонный зачёт и обнуляет котёл', () => {
+    const { db, clock } = setup();
+    start(db, clock());
+    addToPot(db, 'crystal', 500);
+    addToPot(db, 'vortex', 200);
+    const result = runChipWar(db, clock());
+    expect(result.ran).toBe(true);
+    expect(read(db).find((f) => f.id === 'crystal')?.seasonScore).toBe(500);
+    expect(read(db).find((f) => f.id === 'crystal')?.pot).toBe(0);
+  });
+
+  it('повторный запуск в тот же день ничего не делает', () => {
+    const { db, clock } = setup();
+    start(db, clock());
+    addToPot(db, 'crystal', 100);
+    runChipWar(db, clock());
+    expect(runChipWar(db, clock()).ran).toBe(false);
+  });
+
+  it('рейтинг расставляет места и множители', () => {
+    const { db, clock } = setup();
+    start(db, clock());
+    addToPot(db, 'shadow', 900);
+    addToPot(db, 'crystal', 500);
+    addToPot(db, 'vortex', 100);
+    runChipWar(db, clock());
+    const table = ranking(db);
+    expect(table.map((r) => [r.faction, r.place, r.multiplier])).toEqual([
+      ['shadow', 1, 1.5],
+      ['crystal', 2, 1.2],
+      ['vortex', 3, 1.0]
+    ]);
+  });
+
+  it('сезон закрывается, когда все фракции набрали 1000 игроков с буром 5', () => {
+    const { db, clock } = setup();
+    start(db, clock());
+    db.prepare('UPDATE factions SET drill5_count = 1000').run();
+    expect(checkFinal(db, clock()).ended).toBe(true);
+    expect(ranking(db)[0].place).toBe(1);
+  });
+});
+
+describe('жетон десанта', () => {
+  it('подписывается и проверяется', () => {
+    const state = createPlayerState('p1', 'Тест', 'crystal', 0);
+    const token = makeDesantToken(state, { place: 2, multiplier: 1.2, score: 500 }, 'secret', 1000);
+    const parsed = verifyDesantToken(token, 'secret')!;
+    expect(parsed.faction).toBe('crystal');
+    expect(parsed.place).toBe(2);
+    expect(parsed.multiplier).toBe(1.2);
+    expect(verifyDesantToken(token, 'other')).toBeNull();
+  });
+});
+
+describe('маршруты', () => {
+  it('отдаёт фракцию, сезон и жетон', async () => {
+    const { app, db, clock } = setup();
+    start(db, clock());
+    const auth = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'd1', name: 'Тест', faction: 'vortex' });
+    const token = auth.body.token as string;
+    const faction = await request(app).get('/api/faction').set('Authorization', `Bearer ${token}`);
+    expect(faction.status).toBe(200);
+    expect(faction.body.factions).toHaveLength(3);
+    const season = await request(app).get('/api/season').set('Authorization', `Bearer ${token}`);
+    expect(season.body.ranking).toHaveLength(3);
+    const desant = await request(app).get('/api/desant').set('Authorization', `Bearer ${token}`);
+    expect(typeof desant.body.token).toBe('string');
+  });
+
+  it('отправка руды в окно ЧВ пополняет котёл фракции', async () => {
+    const { app, db, clock, setClock } = setup();
+    start(db, clock());
+    const auth = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'd1', name: 'Тест', faction: 'vortex' });
+    const player = load(db, auth.body.player.id);
+    save(db, { ...player, stock: { [oreKey(1, 'red')]: 100 }, energy: 1000 });
+    setClock(nextChipWarAt(clock()) - 60_000);
+    const res = await request(app).post('/api/teleport/send').set('Authorization', `Bearer ${auth.body.token}`).send({ amount: 100 });
+    expect(res.status).toBe(200);
+    expect(read(db).find((f) => f.id === 'vortex')?.pot).toBe(100);
+  });
+});
+```
+
+- [ ] **Step 2: Запустить тест и убедиться, что он падает**
+
+Run: `npm test`
+Expected: FAIL — модули `../src/factions`, `../src/season`, `../src/desant` не найдены.
+
+- [ ] **Step 3: Написать `apps/server/src/factions.ts`**
+
+```ts
+import type { FactionId } from '@novus/shared';
+import type { Db } from './db';
+
+export interface FactionRow {
+  id: FactionId;
+  pot: number;
+  seasonScore: number;
+  drill5Count: number;
+  scoreReachedAt: number;
+}
+
+export function read(db: Db): FactionRow[] {
+  return (db.prepare('SELECT * FROM factions').all() as any[]).map((row) => ({
+    id: row.id,
+    pot: row.pot,
+    seasonScore: row.season_score,
+    drill5Count: row.drill5_count,
+    scoreReachedAt: row.score_reached_at
+  }));
+}
+
+export function addToPot(db: Db, faction: FactionId, units: number): void {
+  db.prepare('UPDATE factions SET pot = pot + ? WHERE id = ?').run(units, faction);
+}
+```
+
+- [ ] **Step 4: Написать `apps/server/src/season.ts`**
+
+```ts
+import { FACTIONS, PLACE_MULTIPLIER, SEASON_DRILL5_TARGET, SEASON_MAX_DAYS, type FactionId } from '@novus/shared';
+import { nextChipWarAt } from './chipwar';
+import type { Db } from './db';
+import { read } from './factions';
+
+export interface SeasonRow {
+  state: 'active' | 'ended';
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface RankRow {
+  faction: FactionId;
+  place: number;
+  score: number;
+  multiplier: number;
+}
+
+export function readSeason(db: Db): SeasonRow {
+  const row = db.prepare('SELECT * FROM season WHERE id = 1').get() as any;
+  if (!row) return { state: 'active', startedAt: 0, endedAt: null };
+  return { state: row.state, startedAt: row.started_at, endedAt: row.ended_at ?? null };
+}
+
+export function start(db: Db, now: number): void {
+  db.prepare('INSERT OR IGNORE INTO season (id, state, started_at) VALUES (1, ?, ?)').run('active', now);
+}
+
+export function ranking(db: Db): RankRow[] {
+  const rows = read(db).sort((a, b) => {
+    if (b.seasonScore !== a.seasonScore) return b.seasonScore - a.seasonScore;
+    if (b.drill5Count !== a.drill5Count) return b.drill5Count - a.drill5Count;
+    return a.scoreReachedAt - b.scoreReachedAt;
+  });
+  return rows.map((row, index) => ({
+    faction: row.id,
+    place: index + 1,
+    score: row.seasonScore,
+    multiplier: PLACE_MULTIPLIER[index] ?? 1
+  }));
+}
+
+/** Переносит котлы в сезонный зачёт. Запускается не чаще одного раза в сутки. */
+export function runChipWar(db: Db, now: number): { ran: boolean; ranking: RankRow[] } {
+  if (readSeason(db).state === 'ended') return { ran: false, ranking: ranking(db) };
+  const last = db.prepare('SELECT MAX(ran_at) AS last FROM chipwars').get() as { last: number | null };
+  if (last.last !== null && now < nextChipWarAt(last.last)) return { ran: false, ranking: ranking(db) };
+  db.transaction(() => {
+    db.prepare('UPDATE factions SET season_score = season_score + pot, score_reached_at = ? WHERE pot > 0').run(now);
+    db.prepare('UPDATE factions SET pot = 0').run();
+    db.prepare(
+      'UPDATE factions SET drill5_count = (SELECT COUNT(*) FROM players WHERE faction = factions.id AND drill = 5)'
+    ).run();
+    db.prepare('INSERT INTO chipwars (ran_at) VALUES (?)').run(now);
+  })();
+  checkFinal(db, now);
+  return { ran: true, ranking: ranking(db) };
+}
+
+export function checkFinal(db: Db, now: number): { ended: boolean } {
+  if (readSeason(db).state === 'ended') return { ended: true };
+  const rows = read(db);
+  const everyone = FACTIONS.every((faction) => (rows.find((r) => r.id === faction)?.drill5Count ?? 0) >= SEASON_DRILL5_TARGET);
+  const expired = now >= readSeason(db).startedAt + SEASON_MAX_DAYS * 24 * 3600 * 1000;
+  if (!everyone && !expired) return { ended: false };
+  db.prepare("UPDATE season SET state = 'ended', ended_at = ? WHERE id = 1").run(now);
+  return { ended: true };
+}
+```
+
+- [ ] **Step 5: Написать `apps/server/src/desant.ts` и `apps/server/src/ws.ts`**
+
+```ts
+// apps/server/src/desant.ts
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { Enhancer, FactionId } from '@novus/shared';
+
+export interface DesantPayload {
+  v: 1;
+  player: string;
+  faction: FactionId;
+  place: number;
+  multiplier: number;
+  seasonScore: number;
+  contribution: number;
+  weapons: string[];
+  drill: number;
+  enhancers: Enhancer[];
+  issuedAt: number;
+}
+
+export interface DesantPlayer {
+  id: string;
+  faction: FactionId;
+  drill: number;
+  contribution: number;
+  weapons: string[];
+  enhancers: Enhancer[];
+}
+
+export function makeDesantToken(player: DesantPlayer, rank: { place: number; multiplier: number; score: number }, secret: string, now: number): string {
+  const payload: DesantPayload = {
+    v: 1,
+    player: player.id,
+    faction: player.faction,
+    place: rank.place,
+    multiplier: rank.multiplier,
+    seasonScore: rank.score,
+    contribution: player.contribution,
+    weapons: player.weapons,
+    drill: player.drill,
+    enhancers: player.enhancers,
+    issuedAt: now
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = createHmac('sha256', secret).update(body).digest('base64url');
+  return `${body}.${signature}`;
+}
+
+export function verifyDesantToken(token: string, secret: string): DesantPayload | null {
+  const [body, signature] = token.split('.');
+  if (!body || !signature) return null;
+  const expected = createHmac('sha256', secret).update(body).digest('base64url');
+  const left = Buffer.from(signature);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as DesantPayload;
+}
+```
+
+```ts
+// apps/server/src/ws.ts
+import type { Server } from 'node:http';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Hub } from './app';
+
+export function createHub(server: Server): Hub {
+  const wss = new WebSocketServer({ server, path: '/ws' });
+  const clients = new Set<WebSocket>();
+  wss.on('connection', (socket) => {
+    clients.add(socket);
+    socket.on('close', () => clients.delete(socket));
+  });
+  return {
+    broadcast(message) {
+      const text = JSON.stringify(message);
+      for (const socket of clients) if (socket.readyState === 1) socket.send(text);
+    },
+    add() {}
+  };
+}
+```
+
+- [ ] **Step 6: Добавить маршруты и планировщик**
+
+В `apps/server/src/app.ts` добавить импорты:
+
+```ts
+import { makeDesantToken } from './desant';
+import { addToPot, read as readFactions } from './factions';
+import { checkFinal, ranking, readSeason, runChipWar, start as startSeason } from './season';
+```
+
+Заменить маршрут `app.post('/api/teleport/send', ...)` из Task 9 на версию, которая пополняет котёл фракции:
+
+```ts
+  app.post('/api/teleport/send', (req, res) => {
+    const now = ctx.now();
+    if (!isDepositWindow(now)) {
+      res.status(403).json({ error: 'deposit window closed' });
+      return;
+    }
+    const before = settle(load(ctx.db, (req as any).playerId), now, ctx.rng);
+    const after = sendOre(before, Number(req.body?.amount ?? 0), now);
+    if (!after) {
+      save(ctx.db, before);
+      res.status(400).json({ error: 'invalid action' });
+      return;
+    }
+    const units = after.deposited - before.deposited;
+    addToPot(ctx.db, after.faction, units);
+    const tracked = settle(after, now, ctx.rng);
+    save(ctx.db, tracked);
+    const pot = readFactions(ctx.db).find((f) => f.id === tracked.faction)?.pot ?? 0;
+    ctx.hub.broadcast({ type: 'faction', faction: tracked.faction, pot });
+    res.json({ player: tracked, sent: units });
+  });
+
+  app.get('/api/faction', (_req, res) => {
+    res.json({ factions: readFactions(ctx.db), ranking: ranking(ctx.db) });
+  });
+
+  app.get('/api/season', (_req, res) => {
+    res.json({
+      season: readSeason(ctx.db),
+      ranking: ranking(ctx.db),
+      nextChipWarAt: nextChipWarAt(ctx.now()),
+      depositOpen: isDepositWindow(ctx.now())
+    });
+  });
+
+  app.get('/api/desant', (req, res) => {
+    const state = load(ctx.db, (req as any).playerId);
+    const rank = ranking(ctx.db).find((r) => r.faction === state.faction)!;
+    res.json({
+      token: makeDesantToken(state, rank, ctx.config.desantSecret, ctx.now()),
+      place: rank.place,
+      multiplier: rank.multiplier,
+      secondGameUrl: ctx.config.secondGameUrl
+    });
+  });
+```
+
+В `apps/server/src/index.ts` заменить `app.listen(...)` на запуск через `http.createServer` с хабом и планировщиком ЧВ:
+
+```ts
+import { createServer } from 'node:http';
+import { runChipWar, start as startSeason } from './season';
+import { createHub } from './ws';
+
+const server = createServer(app);
+const hub = createHub(server);
+ctx.hub = hub;
+startSeason(ctx.db, Date.now());
+setInterval(() => {
+  const result = runChipWar(ctx.db, Date.now());
+  if (result.ran) hub.broadcast({ type: 'chipwar', ranking: result.ranking });
+}, 30_000);
+server.listen(port, () => console.log(`novus server on :${port}`));
+```
+
+- [ ] **Step 7: Запустить тесты**
+
+Run: `npm test`
+Expected: PASS.
+
+- [ ] **Step 8: Коммит**
+
+```bash
+git add apps/server
+git commit -m "feat: factions, chip war scheduler, season ranking, desant token, websocket hub"
+```
+---
+
+### Task 11: Клиент — каркас, платформа, API, стор
+
+**Files:**
+- Create: `apps/client/package.json`, `apps/client/tsconfig.json`, `apps/client/vite.config.ts`, `apps/client/index.html`, `apps/client/src/main.ts`, `apps/client/src/platform.ts`, `apps/client/src/api.ts`, `apps/client/src/store.ts`, `apps/client/src/styles.css`
+
+**Interfaces:**
+- Consumes: `@novus/shared` (типы и симулятор), HTTP API из Tasks 8–10.
+- Produces:
+  - `detect(): Platform` с полями `kind`, `initData?`, `vkParams?`, `devUid`, `ready()`, `haptic()`
+  - `request<T>(method, path, body?): Promise<T>`, `setToken(token)`
+  - `store` с `player`, `drops`, `subscribe(fn)`, `setPlayer(state)`, `refresh()`, `tap()`, `run(path, body)`
+
+- [ ] **Step 1: Создать `apps/client/package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`**
+
+```json
+{
+  "name": "@novus/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@novus/shared": "*",
+    "phaser": "^3.87.0"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}
+```
+
+```json
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "lib": ["ES2022", "DOM"], "types": [] },
+  "include": ["src"]
+}
+```
+
+```ts
+import { defineConfig } from 'vite';
+import { viteSingleFile } from 'vite-plugin-singlefile';
+
+export default defineConfig({
+  base: './',
+  plugins: [viteSingleFile()],
+  build: { target: 'es2020', chunkSizeWarningLimit: 4000 },
+  server: { proxy: { '/api': 'http://localhost:3000', '/ws': { target: 'ws://localhost:3000', ws: true } } }
+});
+```
+
+```html
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Новус-9</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage"></canvas>
+      <div id="ui"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+```
+
+- [ ] **Step 2: Написать `apps/client/src/platform.ts`**
+
+```ts
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp?: {
+        initData: string;
+        ready(): void;
+        expand(): void;
+        HapticFeedback?: { impactOccurred(style: string): void };
+      };
+    };
+  }
+}
+
+export interface Platform {
+  kind: 'tg' | 'vk' | 'dev';
+  initData?: string;
+  vkParams?: string;
+  devUid: string;
+  ready(): void;
+  haptic(): void;
+}
+
+const DEV_UID_KEY = 'novus-dev-uid';
+
+function devUid(): string {
+  let uid = localStorage.getItem(DEV_UID_KEY);
+  if (!uid) {
+    uid = `dev-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(DEV_UID_KEY, uid);
+  }
+  return uid;
+}
+
+export function detect(): Platform {
+  const query = new URLSearchParams(location.search);
+  const tg = window.Telegram?.WebApp;
+  const isVk = [...query.keys()].some((key) => key.startsWith('vk_'));
+  if (tg?.initData) {
+    return {
+      kind: 'tg',
+      initData: tg.initData,
+      devUid: devUid(),
+      ready: () => {
+        tg.ready();
+        tg.expand();
+      },
+      haptic: () => tg.HapticFeedback?.impactOccurred('light')
+    };
+  }
+  if (isVk) {
+    return { kind: 'vk', vkParams: location.search.slice(1), devUid: devUid(), ready: () => {}, haptic: () => {} };
+  }
+  return { kind: 'dev', devUid: devUid(), ready: () => {}, haptic: () => {} };
+}
+```
+
+- [ ] **Step 3: Написать `apps/client/src/api.ts` и `apps/client/src/store.ts`**
+
+```ts
+// apps/client/src/api.ts
+let token = '';
+
+export function setToken(value: string): void {
+  token = value;
+}
+
+export async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error ?? `http ${response.status}`);
+  return data as T;
+}
+```
+
+```ts
+// apps/client/src/store.ts
+import { applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
+import { request } from './api';
+
+type Listener = (player: PlayerState) => void;
+
+class Store {
+  player: PlayerState | null = null;
+  drops: TapDrop[] = [];
+  private readonly listeners = new Set<Listener>();
+  private readonly rng = mulberry32(Date.now());
+  private pendingTaps = 0;
+  private timer: number | null = null;
+  private flushing = false;
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  setPlayer(player: PlayerState): void {
+    this.player = player;
+    for (const listener of this.listeners) listener(player);
+  }
+
+  async refresh(): Promise<void> {
+    const data = await request<{ player: PlayerState }>('GET', '/api/state');
+    this.setPlayer(data.player);
+  }
+
+  /** Мгновенно показывает добычу локальным броском и копит тапы для отправки. */
+  tap(): void {
+    if (!this.player) return;
+    const result = rollTap(this.player, this.rng);
+    const next = syncPendingDrill(applyTap(this.player, result));
+    this.drops.push(result.base);
+    if (result.rare) this.drops.push(result.rare);
+    this.pendingTaps++;
+    this.setPlayer(next);
+    if (this.timer === null) this.timer = window.setTimeout(() => void this.flush(), 1000);
+  }
+
+  private async flush(): Promise<void> {
+    this.timer = null;
+    if (this.flushing || this.pendingTaps === 0) return;
+    this.flushing = true;
+    const taps = Math.min(this.pendingTaps, 300);
+    this.pendingTaps -= taps;
+    try {
+      const data = await request<{ player: PlayerState; drops: TapDrop[] }>('POST', '/api/mine', { taps });
+      this.drops = data.drops;
+      this.setPlayer(data.player);
+    } catch {
+      this.pendingTaps = Math.min(this.pendingTaps + taps, 300);
+    } finally {
+      this.flushing = false;
+      if (this.pendingTaps > 0) this.timer = window.setTimeout(() => void this.flush(), 2000);
+    }
+  }
+
+  async run(path: string, body: unknown): Promise<any> {
+    const data = await request<{ player: PlayerState }>('POST', path, body);
+    this.setPlayer(data.player);
+    return data;
+  }
+}
+
+export const store = new Store();
+```
+
+- [ ] **Step 4: Написать `apps/client/src/main.ts` и `apps/client/src/styles.css`**
+
+```ts
+import './styles.css';
+import type { FactionId, PlayerState } from '@novus/shared';
+import { request, setToken } from './api';
+import { detect } from './platform';
+import { store } from './store';
+
+const platform = detect();
+platform.ready();
+
+async function boot(): Promise<void> {
+  const ui = document.getElementById('ui')!;
+  const existing = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
+    platform: platform.kind,
+    initData: platform.initData,
+    vkParams: platform.vkParams,
+    devUid: platform.devUid
+  }).catch(() => null);
+
+  if (existing) {
+    setToken(existing.token);
+    store.setPlayer(existing.player);
+    return;
+  }
+
+  ui.innerHTML = `
+    <div class="screen onboarding">
+      <h1>Новус-9</h1>
+      <p>Выберите фракцию. Выбор нельзя изменить.</p>
+      <button data-faction="crystal">Кристалл</button>
+      <button data-faction="vortex">Вихрь</button>
+      <button data-faction="shadow">Тень</button>
+    </div>`;
+  ui.querySelectorAll<HTMLButtonElement>('button[data-faction]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const data = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
+        platform: platform.kind,
+        initData: platform.initData,
+        vkParams: platform.vkParams,
+        devUid: platform.devUid,
+        faction: button.dataset.faction as FactionId
+      });
+      setToken(data.token);
+      store.setPlayer(data.player);
+    });
+  });
+}
+
+void boot();
+```
+
+```css
+:root {
+  --bg: #0b0f1a;
+  --panel: #141b2d;
+  --line: #2a3550;
+  --text: #e6ecff;
+  --dim: #8b97b8;
+  --red: #ff5a4f;
+  --blue: #4fa8ff;
+  --green: #4fe38a;
+  --black: #a9b4d0;
+  --rare: #ffd24f;
+  --accent: #5ce1ff;
+  --font: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  overflow: hidden;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app { position: fixed; inset: 0; display: flex; justify-content: center; }
+#stage { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ui { position: absolute; inset: 0; display: flex; flex-direction: column; pointer-events: none; }
+#ui > * { pointer-events: auto; }
+```
+
+- [ ] **Step 5: Проверить сборку и типы**
+
+Run: `npm install && npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
+Expected: без ошибок, `apps/client/dist/index.html` существует.
+
+- [ ] **Step 6: Коммит**
+
+```bash
+git add apps/client package.json package-lock.json
+git commit -m "feat: client scaffold with platform adapter, api client and state store"
+```
+
+---
+
+### Task 12: Клиент — сцена шахты и HUD
+
+**Files:**
+- Create: `apps/client/src/scenes/MineScene.ts`, `apps/client/src/ui/hud.ts`, `apps/client/src/ui/format.ts`, `apps/client/src/assets.ts`
+- Modify: `apps/client/src/main.ts`, `apps/client/src/styles.css`
+
+**Interfaces:**
+- Consumes: `store` (Task 11), `@novus/shared` (`quotaProgress`, `storageUsed`, `storageCapacity`, `energyCapacity`).
+- Produces: `renderHud(root)`, `setNextChipWar(at)`, `formatNumber(n)`, `formatTime(ms)`, `COLOR_NAMES`, `ASSETS`, класс `MineScene`.
+
+- [ ] **Step 1: Написать `apps/client/src/ui/format.ts` и `apps/client/src/assets.ts`**
+
+```ts
+// apps/client/src/ui/format.ts
+export function formatNumber(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)} млн`;
+  if (value >= 10_000) return `${(value / 1_000).toFixed(1)} тыс`;
+  return String(Math.floor(value));
+}
+
+export function formatTime(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return [h, m, s].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+export const COLOR_NAMES = { red: 'красная', blue: 'синяя', green: 'зелёная', black: 'чёрная', rare: 'редкая' } as const;
+```
+
+```ts
+// apps/client/src/assets.ts
+/** Ключи ассетов. Пустой манифест означает процедурную отрисовку. */
+export const ASSETS: Record<string, string> = {};
+```
+
+- [ ] **Step 2: Написать `apps/client/src/scenes/MineScene.ts`**
+
+```ts
+import Phaser from 'phaser';
+import type { TapDrop } from '@novus/shared';
+import { ASSETS } from '../assets';
+import type { Platform } from '../platform';
+import { store } from '../store';
+
+const ORE_COLORS = { red: 0xff5a4f, blue: 0x4fa8ff, green: 0x4fe38a, black: 0x8b97b8, rare: 0xffd24f };
+
+export class MineScene extends Phaser.Scene {
+  private readonly veins: Phaser.GameObjects.Arc[] = [];
+
+  constructor(private readonly platform: Platform) {
+    super('mine');
+  }
+
+  preload(): void {
+    for (const [key, url] of Object.entries(ASSETS)) this.load.image(key, url);
+  }
+
+  create(): void {
+    const { width, height } = this.scale;
+    if (this.textures.exists('asteroid')) {
+      this.add.image(width / 2, height * 0.45, 'asteroid').setDisplaySize(width * 0.9, width * 0.9);
+    } else {
+      this.drawAsteroid(width / 2, height * 0.45, width * 0.36);
+    }
+    const spots = [
+      [0.38, 0.36], [0.6, 0.32], [0.5, 0.47], [0.33, 0.55], [0.66, 0.54], [0.45, 0.64], [0.58, 0.66]
+    ];
+    for (const [fx, fy] of spots) {
+      const vein = this.add.circle(width * fx, height * fy, width * 0.045, 0x1b2440).setInteractive({ useHandCursor: true });
+      vein.setStrokeStyle(2, 0x5ce1ff, 0.7);
+      vein.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.hit(vein, pointer));
+      this.veins.push(vein);
+    }
+  }
+
+  private drawAsteroid(x: number, y: number, radius: number): void {
+    const graphics = this.add.graphics();
+    graphics.fillStyle(0x2a3350, 1);
+    graphics.fillCircle(x, y, radius);
+    graphics.fillStyle(0x1b2238, 1);
+    graphics.fillCircle(x - radius * 0.2, y + radius * 0.15, radius * 0.55);
+    graphics.lineStyle(3, 0x3d4a70, 1);
+    graphics.strokeCircle(x, y, radius);
+  }
+
+  private hit(vein: Phaser.GameObjects.Arc, pointer: Phaser.Input.Pointer): void {
+    this.platform.haptic();
+    this.tweens.add({ targets: vein, scale: 0.86, duration: 60, yoyo: true });
+    this.cameras.main.shake(60, 0.002);
+    this.spawnSparks(pointer.x, pointer.y, 0x5ce1ff);
+    store.tap();
+    this.showDrops(store.drops.slice(-1));
+  }
+
+  private spawnSparks(x: number, y: number, color: number): void {
+    for (let i = 0; i < 5; i++) {
+      const spark = this.add.rectangle(x, y, 4, 4, color);
+      const angle = Math.random() * Math.PI * 2;
+      this.tweens.add({
+        targets: spark,
+        x: x + Math.cos(angle) * 40,
+        y: y + Math.sin(angle) * 40,
+        alpha: 0,
+        duration: 320,
+        onComplete: () => spark.destroy()
+      });
+    }
+  }
+
+  /** Показывает добычу всплывающими надписями над жилами. */
+  showDrops(drops: TapDrop[]): void {
+    drops.forEach((drop, index) => {
+      const vein = this.veins[(this.veins.length - 1 - index) % this.veins.length];
+      const label = this.add
+        .text(vein.x, vein.y - 20, `+${drop.amount}`, {
+          fontFamily: 'monospace',
+          fontSize: '18px',
+          color: `#${ORE_COLORS[drop.color].toString(16).padStart(6, '0')}`
+        })
+        .setOrigin(0.5);
+      this.tweens.add({ targets: label, y: label.y - 46, alpha: 0, duration: 650, onComplete: () => label.destroy() });
+    });
+  }
+}
+```
+
+- [ ] **Step 3: Написать `apps/client/src/ui/hud.ts`**
+
+```ts
+import { energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
+import { store } from '../store';
+import { COLOR_NAMES, formatNumber, formatTime } from './format';
+
+let nextChipWarAt = Date.now() + 3600_000;
+
+export function setNextChipWar(at: number): void {
+  nextChipWarAt = at;
+}
+
+export function renderHud(root: HTMLElement): void {
+  const player = store.player;
+  if (!player) return;
+  const level = Math.min(player.drill + 1, 5) as OreLevel;
+  const full = storageUsed(player) >= storageCapacity(player);
+  root.innerHTML = `
+    <div class="hud">
+      <div class="hud-top">
+        <button class="chip" data-action="desant">ЧВ через <b id="chipwar-timer">${formatTime(nextChipWarAt - Date.now())}</b></button>
+        <div class="chip">Энергия <b>${formatNumber(player.energy)}</b>/${formatNumber(energyCapacity(player))}</div>
+        <div class="chip">Хранилище <b>${formatNumber(storageUsed(player))}</b>/${formatNumber(storageCapacity(player))}</div>
+      </div>
+      <div class="hud-quota">
+        <div class="quota-title">Руда +${level} · бур ${player.drill}</div>
+        ${quotaProgress(player, level)
+          .map(
+            (p) =>
+              `<div class="quota-row"><span>${COLOR_NAMES[p.color]}</span><i class="bar"><i style="width:${(p.have / p.need) * 100}%"></i></i><b>${p.have}/${p.need}</b></div>`
+          )
+          .join('')}
+        ${player.pendingDrill > player.drill ? '<button class="drill-ready" data-action="receive">Принять бур через телепорт</button>' : ''}
+        ${full ? '<div class="warn">Хранилище полно — добыча стоит</div>' : ''}
+      </div>
+    </div>`;
+  root.querySelector('[data-action="receive"]')?.addEventListener('click', () => {
+    void store.run('/api/teleport/receive-drill', {}).catch(() => {});
+  });
+  root.querySelector('[data-action="desant"]')?.addEventListener('click', () => {
+    document.dispatchEvent(new CustomEvent('novus:open', { detail: 'desant' }));
+  });
+}
+```
+
+- [ ] **Step 4: Заменить `apps/client/src/main.ts` на версию со сценой и HUD**
+
+```ts
+import Phaser from 'phaser';
+import './styles.css';
+import type { FactionId, PlayerState } from '@novus/shared';
+import { request, setToken } from './api';
+import { detect } from './platform';
+import { MineScene } from './scenes/MineScene';
+import { store } from './store';
+import { formatTime } from './ui/format';
+import { renderHud, setNextChipWar } from './ui/hud';
+
+const platform = detect();
+platform.ready();
+
+let chipWarAt = Date.now() + 3600_000;
+let started = false;
+
+function startGame(): void {
+  if (started) return;
+  started = true;
+  const ui = document.getElementById('ui')!;
+  ui.innerHTML = '';
+  const hud = document.createElement('div');
+  hud.className = 'hud-root';
+  ui.appendChild(hud);
+  store.subscribe(() => renderHud(hud));
+  renderHud(hud);
+  new Phaser.Game({
+    canvas: document.getElementById('stage') as HTMLCanvasElement,
+    type: Phaser.AUTO,
+    scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
+    backgroundColor: '#0b0f1a',
+    scene: [new MineScene(platform)]
+  });
+  window.setInterval(() => {
+    const timer = document.getElementById('chipwar-timer');
+    if (timer) timer.textContent = formatTime(chipWarAt - Date.now());
+  }, 1000);
+  void request<{ nextChipWarAt: number }>('GET', '/api/season')
+    .then((data) => {
+      chipWarAt = data.nextChipWarAt;
+      setNextChipWar(data.nextChipWarAt);
+    })
+    .catch(() => {});
+}
+
+async function boot(): Promise<void> {
+  const ui = document.getElementById('ui')!;
+  const existing = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
+    platform: platform.kind,
+    initData: platform.initData,
+    vkParams: platform.vkParams,
+    devUid: platform.devUid
+  }).catch(() => null);
+
+  if (existing) {
+    setToken(existing.token);
+    store.setPlayer(existing.player);
+    startGame();
+    return;
+  }
+
+  ui.innerHTML = `
+    <div class="screen onboarding">
+      <h1>Новус-9</h1>
+      <p>Выберите фракцию. Выбор нельзя изменить.</p>
+      <button data-faction="crystal">Кристалл</button>
+      <button data-faction="vortex">Вихрь</button>
+      <button data-faction="shadow">Тень</button>
+    </div>`;
+  ui.querySelectorAll<HTMLButtonElement>('button[data-faction]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const data = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
+        platform: platform.kind,
+        initData: platform.initData,
+        vkParams: platform.vkParams,
+        devUid: platform.devUid,
+        faction: button.dataset.faction as FactionId
+      });
+      setToken(data.token);
+      store.setPlayer(data.player);
+      startGame();
+    });
+  });
+}
+
+void boot();
+```
+
+- [ ] **Step 5: Добавить стили HUD в `styles.css`**
+
+```css
+.hud { position: absolute; inset: 0 0 56px 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 10px; }
+.hud > * { pointer-events: auto; }
+.hud-top { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { background: rgba(20, 27, 45, 0.9); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; color: var(--dim); font-family: inherit; }
+.chip b { color: var(--text); }
+.hud-quota { background: rgba(20, 27, 45, 0.92); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.quota-title { font-size: 13px; margin-bottom: 6px; color: var(--accent); }
+.quota-row { display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; gap: 8px; font-size: 12px; margin: 3px 0; }
+.bar { display: block; height: 8px; background: #0b0f1a; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.warn { margin-top: 6px; color: var(--rare); font-size: 12px; }
+.drill-ready { margin-top: 8px; width: 100%; padding: 8px; background: var(--accent); color: #06121f; border: 0; border-radius: 6px; font-weight: 700; }
+```
+
+- [ ] **Step 6: Проверить типы и сборку**
+
+Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
+Expected: без ошибок.
+
+- [ ] **Step 7: Коммит**
+
+```bash
+git add apps/client
+git commit -m "feat: mine scene with veins, tap handling and quota hud"
+```
+
+---
+
+### Task 13: Клиент — экраны База, Бур, Связь, Профиль, Высадка
+
+**Files:**
+- Create: `apps/client/src/ui/tabs.ts`, `apps/client/src/ui/screens.ts`, `apps/client/src/ui/nav.ts`
+- Modify: `apps/client/src/main.ts`, `apps/client/src/styles.css`
+
+**Interfaces:**
+- Consumes: `store`, `request` (Task 11), `hud` (Task 12), симулятор из `@novus/shared`.
+- Produces: `mountScreens(root)` — нижняя навигация и переключение экранов; `renderScreen(tab, root)`.
+
+- [ ] **Step 1: Написать `apps/client/src/ui/tabs.ts`**
+
+```ts
+import { FACTION_NAMES, STRUCTURES, WEAPONS, type PlayerState } from '@novus/shared';
+
+export const TABS = [
+  { id: 'mine', label: 'Шахта' },
+  { id: 'base', label: 'База' },
+  { id: 'drill', label: 'Бур' },
+  { id: 'comm', label: 'Связь' },
+  { id: 'profile', label: 'Профиль' }
+] as const;
+
+export type TabId = (typeof TABS)[number]['id'] | 'desant';
+
+export const STRUCTURE_NAMES = { storage: 'Хранилище', reactor: 'Энергоустановка', comm: 'Станция связи', teleport: 'Телепорт' } as const;
+export const STRUCTURE_HINT = {
+  storage: 'Вместимость руды',
+  reactor: 'Выработка и ёмкость энергии',
+  comm: 'Слоты и частота приказов',
+  teleport: 'Объём передачи и цена энергии'
+} as const;
+
+export function factionName(player: PlayerState): string {
+  return FACTION_NAMES[player.faction];
+}
+
+export function factionWeapons(player: PlayerState) {
+  return WEAPONS.filter((w) => w.faction === player.faction);
+}
+
+export function structureList(player: PlayerState) {
+  return STRUCTURES.map((id) => ({ id, name: STRUCTURE_NAMES[id], hint: STRUCTURE_HINT[id], level: player.structures[id] }));
+}
+```
+
+- [ ] **Step 2: Написать `apps/client/src/ui/screens.ts`**
+
+```ts
+import {
+  ALL_COLORS,
+  COMM_SLOTS,
+  ORE_LEVELS,
+  REACTOR_CAPACITY,
+  REACTOR_GEN,
+  STORAGE_CAPACITY,
+  TELEPORT_ENERGY_PER_UNIT,
+  TELEPORT_MAX_SEND,
+  slotCount,
+  upgradeCost,
+  type OreColor,
+  type OreLevel,
+  type PlayerState,
+  type StructureId
+} from '@novus/shared';
+import { request } from '../api';
+import { store } from '../store';
+import { COLOR_NAMES } from './format';
+import { factionName, factionWeapons, structureList, type TabId } from './tabs';
+
+function structureEffect(player: PlayerState, id: StructureId, level: number): string {
+  if (id === 'storage') return `вместимость ${STORAGE_CAPACITY[level]}`;
+  if (id === 'reactor') return `${REACTOR_GEN[level]}/с, ёмкость ${REACTOR_CAPACITY[level]}`;
+  if (id === 'comm') return `слотов ${COMM_SLOTS[level]}`;
+  return `${TELEPORT_MAX_SEND[level]} за передачу, ${TELEPORT_ENERGY_PER_UNIT[level]} энергии за единицу`;
+}
+
+function html(player: PlayerState, tab: TabId, extra: Record<string, any>): string {
+  if (tab === 'base') {
+    return `
+      <h2>База</h2>
+      ${structureList(player)
+        .map((s) => {
+          const cost = upgradeCost(player, s.id);
+          const costText = cost ? `${cost.amount} ${COLOR_NAMES[cost.color]} +${cost.level}` : 'максимум';
+          return `<div class="card"><b>${s.name}</b> · ур. ${s.level}
+            <div class="dim">${s.hint}: ${structureEffect(player, s.id, s.level)}</div>
+            <button data-upgrade="${s.id}" ${cost ? '' : 'disabled'}>Улучшить: ${costText}</button></div>`;
+        })
+        .join('')}
+      <h3>Переработка</h3>
+      <div class="card">
+        <select id="process-level">${ORE_LEVELS.map((l) => `<option value="${l}">+${l}</option>`).join('')}</select>
+        <select id="process-color">${ALL_COLORS.map((c) => `<option value="${c}">${COLOR_NAMES[c]}</option>`).join('')}</select>
+        <button data-action="process">Переработать 10</button>
+        <div class="dim">Усилителей: ${player.enhancers.length}</div>
+      </div>
+      <h3>Телепорт</h3>
+      <div class="card">
+        <button data-action="send">Отправить всю руду в котёл</button>
+        <div class="dim">${extra.depositOpen ? 'Окно сдачи открыто' : 'Окно сдачи закрыто — откроется за 3 часа до ЧВ'}</div>
+      </div>`;
+  }
+
+  if (tab === 'drill') {
+    return `
+      <h2>Бур ${player.drill}</h2>
+      <div class="card"><label><input type="checkbox" data-action="autotap" ${player.autoTap ? 'checked' : ''}/> Авто-тап</label></div>
+      <h3>Слоты (${slotCount(player)})</h3>
+      ${Array.from({ length: slotCount(player) }, (_, slot) => {
+        const equipped = player.enhancers.find((e) => e.slot === slot);
+        return `<div class="card">Слот ${slot + 1}: ${equipped ? `${equipped.type} ур. ${equipped.level} <button data-unequip="${equipped.id}">Снять</button>` : 'пусто'}</div>`;
+      }).join('')}
+      <h3>Усилители</h3>
+      ${player.enhancers
+        .filter((e) => e.slot === null)
+        .map((e) => `<div class="card">${e.type} ур. ${e.level}
+          <button data-equip="${e.id}">Надеть</button>
+          <button data-merge="${e.id}">Слить</button></div>`)
+        .join('') || '<div class="dim">Нет свободных усилителей</div>'}`;
+  }
+
+  if (tab === 'comm') {
+    return `
+      <h2>Связь</h2>
+      <div class="dim">Слотов: ${player.commands.length}/${COMM_SLOTS[player.structures.comm]}</div>
+      ${player.commands
+        .map((c) => {
+          const action = !c.accepted
+            ? `<button data-accept="${c.id}">Принять (20 энергии)</button>`
+            : c.progress >= c.target
+              ? `<button data-claim="${c.id}">Забрать</button>`
+              : '<span class="dim">выполняется</span>';
+          return `<div class="card"><b>${c.kind}</b> ${c.color ? COLOR_NAMES[c.color] : ''} ${c.oreLevel ? '+' + c.oreLevel : ''}
+            <div class="dim">${c.progress}/${c.target} · награда ${c.rewardContribution} вклада, ${c.rewardEnergy} энергии</div>
+            ${action}</div>`;
+        })
+        .join('') || '<div class="dim">Приказов нет</div>'}`;
+  }
+
+  if (tab === 'profile') {
+    return `
+      <h2>${player.name}</h2>
+      <div class="card">Фракция: ${factionName(player)}<br/>Вклад: ${player.contribution}<br/>Отправлено руды: ${player.deposited}</div>
+      <h3>Оружие</h3>
+      ${factionWeapons(player)
+        .map(
+          (w) => `<div class="card"><b>${w.name}</b> · ${w.cost} очков
+            ${player.weapons.includes(w.id) ? '<span class="dim">куплено</span>' : `<button data-buy="${w.id}">Купить</button>`}</div>`
+        )
+        .join('')}
+      <button data-action="desant">Высадка</button>`;
+  }
+
+  if (tab === 'desant') {
+    return `
+      <h2>Высадка</h2>
+      <div class="card">Место фракции: <b>${extra.place ?? '—'}</b><br/>Множитель стартовых ресурсов: <b>×${extra.multiplier ?? 1}</b></div>
+      <div class="card"><div class="dim">Жетон десанта</div><textarea readonly id="desant-token">${extra.token ?? ''}</textarea></div>
+      ${extra.secondGameUrl ? `<a class="button" href="${extra.secondGameUrl}">Перейти во вторую игру</a>` : '<div class="dim">Вторая игра ещё не открыта</div>'}`;
+  }
+
+  return '';
+}
+
+export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void> {
+  const player = store.player;
+  if (!player || tab === 'mine') return;
+  const extra: Record<string, any> = {};
+  if (tab === 'base') {
+    const season = await request<{ depositOpen: boolean }>('GET', '/api/season');
+    extra.depositOpen = season.depositOpen;
+  }
+  if (tab === 'desant') {
+    const desant = await request<{ token: string; place: number; multiplier: number; secondGameUrl: string }>('GET', '/api/desant');
+    extra.token = desant.token;
+    extra.place = desant.place;
+    extra.multiplier = desant.multiplier;
+    extra.secondGameUrl = desant.secondGameUrl;
+  }
+  root.dataset.tab = tab;
+  root.innerHTML = html(player, tab, extra);
+  bind(root, tab);
+}
+
+function firstFreeSlot(player: PlayerState): number {
+  for (let slot = 0; slot < slotCount(player); slot++) {
+    if (!player.enhancers.some((e) => e.slot === slot)) return slot;
+  }
+  return 0;
+}
+
+function bind(root: HTMLElement, tab: TabId): void {
+  const player = store.player!;
+  const rerender = () => void renderScreen(tab, root);
+  const act = (path: string, body: unknown) => void store.run(path, body).then(rerender).catch(() => {});
+
+  root.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((b) =>
+    b.addEventListener('click', () => act('/api/upgrade', { structure: b.dataset.upgrade }))
+  );
+  root.querySelector('[data-action="process"]')?.addEventListener('click', () => {
+    const level = Number((root.querySelector('#process-level') as HTMLSelectElement).value) as OreLevel;
+    const color = (root.querySelector('#process-color') as HTMLSelectElement).value as OreColor;
+    act('/api/process', { level, color });
+  });
+  root.querySelector('[data-action="send"]')?.addEventListener('click', () => act('/api/teleport/send', { amount: 1_000_000 }));
+  root.querySelector<HTMLInputElement>('[data-action="autotap"]')?.addEventListener('change', (event) =>
+    act('/api/autotap', { on: (event.target as HTMLInputElement).checked })
+  );
+  root.querySelectorAll<HTMLButtonElement>('[data-equip]').forEach((b) =>
+    b.addEventListener('click', () => act('/api/equip', { id: b.dataset.equip, slot: firstFreeSlot(player) }))
+  );
+  root.querySelectorAll<HTMLButtonElement>('[data-unequip]').forEach((b) =>
+    b.addEventListener('click', () => act('/api/unequip', { id: b.dataset.unequip }))
+  );
+  root.querySelectorAll<HTMLButtonElement>('[data-merge]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const source = player.enhancers.find((e) => e.id === b.dataset.merge);
+      const partner = player.enhancers.find((e) => e.id !== source?.id && e.slot === null && e.type === source?.type && e.level === source?.level);
+      if (source && partner) act('/api/merge', { a: source.id, b: partner.id });
+    })
+  );
+  root.querySelectorAll<HTMLButtonElement>('[data-accept]').forEach((b) =>
+    b.addEventListener('click', () => act('/api/commands/accept', { id: b.dataset.accept }))
+  );
+  root.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((b) =>
+    b.addEventListener('click', () => act('/api/commands/claim', { id: b.dataset.claim }))
+  );
+  root.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((b) =>
+    b.addEventListener('click', () => act('/api/buy-weapon', { weaponId: b.dataset.buy }))
+  );
+  root.querySelector('[data-action="desant"]')?.addEventListener('click', () => {
+    document.dispatchEvent(new CustomEvent('novus:open', { detail: 'desant' }));
+  });
+}
+```
+
+- [ ] **Step 3: Написать `apps/client/src/ui/nav.ts` и подключить его в `main.ts`**
+
+```ts
+import { renderScreen } from './screens';
+import { TABS, type TabId } from './tabs';
+
+export function mountScreens(root: HTMLElement): void {
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  const nav = document.createElement('nav');
+  nav.className = 'nav';
+  nav.innerHTML = TABS.map((tab) => `<button data-tab="${tab.id}">${tab.label}</button>`).join('');
+
+  const open = (tab: TabId) => {
+    if (tab === 'mine') {
+      panel.classList.remove('open');
+      return;
+    }
+    panel.classList.add('open');
+    void renderScreen(tab, panel);
+  };
+
+  nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+    button.addEventListener('click', () => open(button.dataset.tab as TabId));
+  });
+  document.addEventListener('novus:open', (event) => open((event as CustomEvent<TabId>).detail));
+  root.append(panel, nav);
+}
+```
+
+В `apps/client/src/main.ts` добавить импорт `import { mountScreens } from './ui/nav';` и вызвать `mountScreens(ui);` в `startGame()` сразу после `ui.appendChild(hud);`.
+
+- [ ] **Step 4: Добавить стили экранов в `styles.css`**
+
+```css
+.nav { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--panel); border-top: 1px solid var(--line); }
+.nav button { background: none; border: 0; color: var(--dim); font-size: 12px; font-family: inherit; }
+.nav button:active { color: var(--accent); }
+.panel { position: absolute; left: 0; right: 0; top: 0; bottom: 56px; background: var(--bg); overflow-y: auto; padding: 12px; display: none; }
+.panel.open { display: block; }
+.panel h2 { margin: 0 0 10px; font-size: 18px; }
+.panel h3 { margin: 14px 0 6px; font-size: 14px; color: var(--accent); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 13px; }
+.card button { margin-top: 6px; margin-right: 6px; padding: 6px 10px; background: var(--line); color: var(--text); border: 0; border-radius: 6px; font-family: inherit; }
+.card button:disabled { opacity: 0.4; }
+.card select { background: #0b0f1a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin-right: 6px; }
+.dim { color: var(--dim); font-size: 12px; margin-top: 4px; }
+.button { display: block; text-align: center; padding: 10px; background: var(--accent); color: #06121f; border-radius: 6px; text-decoration: none; font-weight: 700; }
+textarea { width: 100%; height: 90px; background: #0b0f1a; color: var(--dim); border: 1px solid var(--line); border-radius: 6px; font-family: monospace; font-size: 10px; }
+.onboarding { margin: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; width: min(320px, 90vw); }
+.onboarding button { padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
+```
+
+- [ ] **Step 5: Проверить типы и сборку**
+
+Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
+Expected: без ошибок.
+
+- [ ] **Step 6: Коммит**
+
+```bash
+git add apps/client
+git commit -m "feat: base, drill, comm, profile and desant screens with bottom navigation"
+```
+
+---
+
+### Task 14: Арт — генерация, нормализация, подключение
+
+**Files:**
+- Create: `art/prompts.md`, `art/requests/*.json`, `art/raw/` (исходники), `apps/client/public/assets/**`
+- Modify: `apps/client/src/assets.ts`, `apps/client/src/ui/hud.ts`
+
+**Interfaces:**
+- Consumes: `ASSETS` из Task 12, `normalize_sprite_strip.py` из плагина game-studio.
+- Produces: PNG-файлы в `apps/client/public/assets/` и заполненный `ASSETS`.
+
+Требуются навыки `image-generation:image-generation` и `mcode-tools-master`. Если генерация недоступна, игра остаётся на процедурной отрисовке из Task 12 — это рабочий вариант, а не заглушка.
+
+- [ ] **Step 1: Записать промпты в `art/prompts.md`**
+
+Все промпты — на английском, общий стиль: `crisp pixel art, limited palette, dark space sci-fi, no text, transparent background`.
+
+| Файл | aspect_ratio | Запрос |
+|---|---|---|
+| `asteroid.png` | 1:1 | A single rocky asteroid with glowing mineral veins, top-down view, centered, crisp pixel art, dark space sci-fi, limited palette, transparent background, no text |
+| `ore.png` | 5:1 | A horizontal strip of 5 separate ore chunk icons in a row, equal spacing: red, blue, green, dark grey, golden rare; crisp pixel art, limited palette, transparent background, no text, no frames |
+| `enhancers.png` | 4:1 | A horizontal strip of 4 separate glowing crystal socket icons in a row: red power, blue precision, green flow, dark resonance; crisp pixel art, transparent background, no text |
+| `structures.png` | 4:1 | A horizontal strip of 4 separate small base building icons in a row: storage silo, energy reactor, antenna station, teleporter pad; crisp pixel art, transparent background, no text |
+| `drills.png` | 5:1 | A horizontal strip of 5 separate mining drill icons in a row, from simple to advanced; crisp pixel art, transparent background, no text |
+| `weapons-crystal.png`, `weapons-vortex.png`, `weapons-shadow.png` | 3:1 | A horizontal strip of 3 separate sci-fi weapon icons in a row: blade, rifle, heavy cannon; [red industrial / blue sleek / green shadowy] style; crisp pixel art, transparent background, no text |
+
+- [ ] **Step 2: Сгенерировать изображения**
+
+Для каждого запроса создать `art/requests/<name>.json`:
+
+```json
+{ "requests": [{ "prompt": "<текст запроса>", "aspect_ratio": "<из таблицы>", "output_file": "<имя файла>" }] }
+```
+
+и выполнить:
+
+```bash
+mcode-tools connector call connector__matrix__generate_image --args-file art/requests/<name>.json
+```
+
+Скачать результат через `mcode-tools get_asset_url <node_id>` в `art/raw/`.
+
+- [ ] **Step 3: Нормализовать полосы в кадры**
+
+Скрипты плагина лежат в `/workspace/.plugin-cache/*/scripts/` (найти через `ls -d /workspace/.plugin-cache/*/scripts`). Для каждой полосы:
+
+```bash
+python3 "<plugin-root>/scripts/normalize_sprite_strip.py" \
+  --input art/raw/ore.png \
+  --out-dir apps/client/public/assets/ore \
+  --frames 5 \
+  --frame-size 32
+```
+
+Астероид уменьшить до 512×512 без нарезки.
+
+- [ ] **Step 4: Заполнить `apps/client/src/assets.ts`**
+
+```ts
+export const ASSETS: Record<string, string> = {
+  asteroid: './assets/asteroid.png',
+  'ore-red': './assets/ore/ore-01.png',
+  'ore-blue': './assets/ore/ore-02.png',
+  'ore-green': './assets/ore/ore-03.png',
+  'ore-black': './assets/ore/ore-04.png',
+  'ore-rare': './assets/ore/ore-05.png'
+};
+```
+
+Имена файлов после нормализации уточнить через `ls apps/client/public/assets/ore` и привести ключи в соответствие.
+
+- [ ] **Step 5: Показать иконки руды в HUD**
+
+В `ui/hud.ts` в строке вида руды заменить название на `<img src="${ASSETS['ore-' + p.color]}" width="16" height="16" alt="${COLOR_NAMES[p.color]}">`, если ключ есть в `ASSETS`, иначе оставить текст.
+
+- [ ] **Step 6: Проверить сборку**
+
+Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
+Expected: без ошибок, ассеты попали в `dist/`.
+
+- [ ] **Step 7: Коммит**
+
+```bash
+git add art apps/client
+git commit -m "feat: generated pixel-art assets wired into the client"
+```
+
+---
+
+### Task 15: Прогон в браузере, сборка и инструкция
+
+**Files:**
+- Create: `apps/server/test/e2e/smoke.mjs`, `README.md`
+- Modify: `apps/server/src/index.ts`
+
+**Interfaces:**
+- Consumes: собранный клиент (`apps/client/dist`), сервер из Tasks 8–10.
+- Produces: `npm run e2e` — сценарий, который поднимает сервер, открывает игру в headless Chromium и проверяет цикл тапов.
+
+- [ ] **Step 1: Написать `apps/server/test/e2e/smoke.mjs`**
+
+```js
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const CHROME = '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
+const PORT = 3999;
+const BASE = `http://localhost:${PORT}`;
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function main() {
+  if (!existsSync('apps/client/dist/index.html')) throw new Error('сначала выполните npm run build');
+  const server = spawn('npx', ['tsx', 'apps/server/src/index.ts'], {
+    env: { ...process.env, PORT: String(PORT), DB_PATH: ':memory:' },
+    stdio: 'inherit'
+  });
+  try {
+    await wait(2500);
+    const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+    for (const viewport of [{ width: 360, height: 640 }, { width: 430, height: 932 }]) {
+      const page = await browser.newPage({ viewport });
+      await page.goto(BASE);
+      await page.getByRole('button', { name: 'Кристалл' }).click();
+      await page.waitForSelector('.quota-row');
+      const before = await page.locator('.hud-quota').innerText();
+      for (let i = 0; i < 12; i++) await page.mouse.click(viewport.width * 0.5, viewport.height * 0.47);
+      await wait(1500);
+      const after = await page.locator('.hud-quota').innerText();
+      if (before === after) throw new Error(`счётчики не изменились при ${viewport.width}x${viewport.height}`);
+      await page.getByRole('button', { name: 'База' }).click();
+      await page.waitForSelector('.panel.open h2');
+      await page.screenshot({ path: `apps/server/test/e2e/shot-${viewport.width}.png` });
+      await page.close();
+    }
+    await browser.close();
+    console.log('e2e ok');
+  } finally {
+    server.kill();
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+```
+
+- [ ] **Step 2: Научить сервер отдавать собранный клиент**
+
+В `apps/server/src/index.ts` перед `server.listen` добавить:
+
+```ts
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import express from 'express';
+
+const dist = resolve('apps/client/dist');
+if (existsSync(dist)) {
+  app.use(express.static(dist));
+  app.get('/', (_req, res) => res.sendFile(resolve(dist, 'index.html')));
+}
+```
+
+- [ ] **Step 3: Запустить прогон**
+
+Run: `npm run build && NODE_PATH=/usr/local/lib/node_modules npm run e2e`
+Expected: `e2e ok`, два скриншота в `apps/server/test/e2e/`.
+
+- [ ] **Step 4: Написать `README.md`**
+
+Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`), публикация в VK Mini Apps и Telegram WebApp (загрузка `apps/client/dist` и адрес сервера), настройка чисел в `shared/src/config.ts`.
+
+- [ ] **Step 5: Коммит**
+
+```bash
+git add README.md apps/server
+git commit -m "feat: browser smoke test, static hosting and readme"
+```
+
+---
+
+## Self-Review
+
+**Покрытие спеки:** руда и квоты — Task 2; бур и его приём — Tasks 2, 3, 9; шансы — Task 2; усилители — Task 4; база, энергия, хранилище, связь, телепорт — Tasks 3, 5, 9; фракции и оружие — Tasks 9, 10; ЧВ и сезон — Task 10; жетон — Task 10; экраны — Tasks 12, 13; арт — Task 14; тестирование и сборка — Task 15.
+
+**Согласованность типов:** `PlayerState` определён в Task 1 и не меняется; `createPlayerState` — Task 2; `settle` — Task 8; маршруты используют те же имена полей, что и симулятор. Поле `lastCommandAt` добавлено в Task 1, заполняется в Task 2, хранится в Task 6, используется в Task 9.
+
+**Что проверено:** маршрут `/api/teleport/send` из Task 9 заменяется версией из Task 10, которая пополняет котёл фракции. Тест жетона в Task 10 использует `createPlayerState`, а не загрузку из БД.
