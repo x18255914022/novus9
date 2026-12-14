@@ -14,7 +14,7 @@
 
 - Node 22, npm workspaces: `shared`, `apps/server`, `apps/client`.
 - TypeScript strict. Импорт общих типов только через `@novus/shared`.
-- Все числа игры — только в `shared/src/config.ts`. В остальном коде чисел нет.
+- Все балансные числа игры (шансы, стоимости, ёмкости, выработка, награды, пороги, сила тапа) — только в `shared/src/config.ts`. Структурные литералы формул (0, 1, 2, перевод секунд в миллисекунды `1000`, минут в миллисекунды `60_000`) в коде допустимы.
 - Сервер — источник истины. Клиент не считает прогресс, он только показывает и отправляет действия.
 - Симулятор — чистые функции без ввода-вывода: `(state, args, rng) => state`.
 - Весь текст интерфейса — на русском.
@@ -202,6 +202,10 @@ export const QUOTA: Record<OreColor, number> = { red: 100, blue: 100, green: 100
 export const LEVEL_BASE_CHANCE: Record<OreLevel, number> = { 1: 1, 2: 0.25, 3: 0.1, 4: 0.04, 5: 0.015 };
 export const DRILL_LEVEL_BONUS = 0.15;
 export const RARE_BASE_CHANCE = 0.1;
+/** Базовая сила тапа без усилителей и оружия. */
+export const BASE_TAP_POWER = 1;
+/** Сколько единиц редкой руды даёт один редкий бросок. */
+export const RARE_DROP_AMOUNT = 1;
 
 export const ENHANCER_BY_COLOR: Record<BaseColor, EnhancerType> = {
   red: 'might',
@@ -279,7 +283,7 @@ export const PROCESS_RARE_LEVEL = 2;
 export const CHIPWAR_HOUR_UTC = 17;
 export const CHIPWAR_MINUTE_UTC = 0;
 export const DEPOSIT_WINDOW_MS = 3 * 3600 * 1000;
-export const SEASON_DRILL5_TARGET = 1000;
+export const SEASON_DRILL5_TARGET = 500;
 export const SEASON_MAX_DAYS = 60;
 export const PLACE_MULTIPLIER = [1.5, 1.2, 1.0];
 
@@ -549,6 +553,7 @@ Expected: FAIL — модуль `../src/sim/mining` не найден.
 import {
   ALL_COLORS,
   BASE_COLORS,
+  BASE_TAP_POWER,
   DRILL_LEVEL_BONUS,
   ENHANCER_AUTOTAP_PER_LEVEL,
   ENHANCER_POWER_PER_LEVEL,
@@ -558,6 +563,7 @@ import {
   ORE_LEVELS,
   QUOTA,
   RARE_BASE_CHANCE,
+  RARE_DROP_AMOUNT,
   STORAGE_CAPACITY,
   WEAPONS
 } from '../config';
@@ -584,7 +590,7 @@ export function weaponBonus(state: PlayerState): { power: number; rare: number; 
 }
 
 export function tapPower(state: PlayerState): number {
-  return 1 + enhancerLevel(state, 'might') * ENHANCER_POWER_PER_LEVEL + weaponBonus(state).power;
+  return BASE_TAP_POWER + enhancerLevel(state, 'might') * ENHANCER_POWER_PER_LEVEL + weaponBonus(state).power;
 }
 
 export function rareChance(state: PlayerState): number {
@@ -617,7 +623,7 @@ export function rollTap(state: PlayerState, rng: Rng): TapResult {
   const level = rollOreLevel(state, rng);
   const color = BASE_COLORS[Math.floor(rng.next() * BASE_COLORS.length)];
   const base = { level, color, amount: tapPower(state) };
-  const rare = rng.next() < rareChance(state) ? { level, color: 'rare' as OreColor, amount: 1 } : null;
+  const rare = rng.next() < rareChance(state) ? { level, color: 'rare' as OreColor, amount: RARE_DROP_AMOUNT } : null;
   return { base, rare };
 }
 
@@ -2694,10 +2700,10 @@ describe('чип-война и сезон', () => {
     ]);
   });
 
-  it('сезон закрывается, когда все фракции набрали 1000 игроков с буром 5', () => {
+  it('сезон закрывается, когда все фракции набрали 500 игроков с буром 5', () => {
     const { db, clock } = setup();
     start(db, clock());
-    db.prepare('UPDATE factions SET drill5_count = 1000').run();
+    db.prepare('UPDATE factions SET drill5_count = 500').run();
     expect(checkFinal(db, clock()).ended).toBe(true);
     expect(ranking(db)[0].place).toBe(1);
   });
