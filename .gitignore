@@ -8,3 +8,5 @@ dist/
 .env
 apps/client/dist
 apps/server/data
+.superpowers/
+.archon/

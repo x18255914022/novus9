@@ -4327,13 +4327,36 @@ git commit -m "feat: mine scene with veins, tap handling and quota hud"
 
 ### Task 13: Клиент — экраны База, Бур, Связь, Профиль, Высадка
 
+> Правки по итогам ревью раунда 1 внесены в шаги ниже: отклонённые действия показывают причину,
+> числа в подписях берутся из конфига, кнопка сдачи подписана честно, добавлены тесты экранов.
+
 **Files:**
-- Create: `apps/client/src/live.ts`, `apps/client/src/ui/tabs.ts`, `apps/client/src/ui/screens.ts`, `apps/client/src/ui/nav.ts`
-- Modify: `apps/client/src/main.ts`, `apps/client/src/styles.css`
+- Create: `apps/client/src/live.ts`, `apps/client/src/ui/tabs.ts`, `apps/client/src/ui/screens.ts`, `apps/client/src/ui/nav.ts`, `apps/client/src/ui/toast.ts`
+- Modify: `apps/client/src/main.ts`, `apps/client/src/styles.css`, `apps/client/src/ui/format.ts`, `shared/src/config.ts`, `apps/server/src/season.ts`
+- Test: `apps/client/test/screens.test.ts`
 
 **Interfaces:**
 - Consumes: `store`, `request` (Task 11), `hud` (Task 12), симулятор из `@novus/shared`.
 - Produces: `mountScreens(root)` — нижняя навигация и переключение экранов; `renderScreen(tab, root)`; `connectLive(onChipWar): () => void` — подписка на `/ws`.
+
+- [ ] **Step 0: Вынести максимальный уровень бура в конфиг**
+
+Уровень бура, достижение которого считает сезонный порог, — балансное число: ему место в конфиге.
+
+`shared/src/config.ts`, перед `SEASON_DRILL5_TARGET`:
+
+```ts
+/** Максимальный уровень бура: его достижение считается в сезонном пороге. */
+export const MAX_DRILL_LEVEL = 5;
+```
+
+`apps/server/src/season.ts`: добавить `MAX_DRILL_LEVEL` в импорт из `@novus/shared` и передать его параметром:
+
+```ts
+    db.prepare(
+      'UPDATE factions SET drill5_count = (SELECT COUNT(*) FROM players WHERE faction = factions.id AND drill = ?)'
+    ).run(MAX_DRILL_LEVEL);
+```
 
 - [ ] **Step 1: Написать `apps/client/src/ui/tabs.ts`**
 
@@ -4381,15 +4404,22 @@ import {
   ALL_COLORS,
   COMMAND_ENERGY_COST,
   COMM_SLOTS,
+  DEPOSIT_WINDOW_MS,
   FACTION_NAMES,
+  MAX_DRILL_LEVEL,
+  MAX_ENHANCER_LEVEL,
   ORE_LEVELS,
-  SEASON_DRILL5_TARGET,
+  PROCESS_BATCH,
   REACTOR_CAPACITY,
   REACTOR_GEN,
+  SEASON_DRILL5_TARGET,
   STORAGE_CAPACITY,
   TELEPORT_ENERGY_PER_UNIT,
   TELEPORT_MAX_SEND,
+  energyCapacity,
+  oreKey,
   slotCount,
+  storageUsed,
   upgradeCost,
   type FactionId,
   type OreColor,
@@ -4399,8 +4429,9 @@ import {
 } from '@novus/shared';
 import { request } from '../api';
 import { store } from '../store';
-import { COLOR_NAMES, formatTime, levelBadge } from './format';
+import { COLOR_NAMES, errorText, escapeHtml, formatNumber, formatTime, levelBadge } from './format';
 import { COMMAND_KIND_NAMES, ENHANCER_NAMES, factionName, factionWeapons, structureList, type TabId } from './tabs';
+import { showToast } from './toast';
 
 interface FactionRow {
   id: FactionId;
@@ -4416,18 +4447,50 @@ interface RankRow {
   multiplier: number;
 }
 
+/** Данные экрана, которых нет в состоянии игрока: приходят с сервера. */
+interface ScreenData {
+  factions?: FactionRow[];
+  ranking?: RankRow[];
+  depositOpen?: boolean;
+  seasonState?: string;
+  nextChipWarAt?: number;
+  token?: string;
+  place?: number;
+  multiplier?: number;
+  final?: boolean;
+  secondGameUrl?: string;
+  gapText?: string;
+}
+
 /** Номер последнего рендера: устаревший ответ не должен перерисовывать экран. */
 let renderSeq = 0;
 
-function structureEffect(player: PlayerState, id: StructureId, level: number): string {
+const DEPOSIT_HOURS = Math.round(DEPOSIT_WINDOW_MS / 3_600_000);
+
+function structureEffect(id: StructureId, level: number): string {
   if (id === 'storage') return `вместимость ${STORAGE_CAPACITY[level]}`;
   if (id === 'reactor') return `${REACTOR_GEN[level]}/с, ёмкость ${REACTOR_CAPACITY[level]}`;
   if (id === 'comm') return `слотов ${COMM_SLOTS[level]}`;
   return `${TELEPORT_MAX_SEND[level]} за передачу, ${TELEPORT_ENERGY_PER_UNIT[level]} энергии за единицу`;
 }
 
-function html(player: PlayerState, tab: TabId, extra: Record<string, any>): string {
+/** Хватает ли руды на улучшение: только для показа кнопки, прогресс считает сервер. */
+function canUpgrade(player: PlayerState, id: StructureId): boolean {
+  const cost = upgradeCost(player, id);
+  return cost !== null && (player.stock[oreKey(cost.level, cost.color)] ?? 0) >= cost.amount;
+}
+
+function firstFreeSlot(player: PlayerState): number | null {
+  for (let slot = 0; slot < slotCount(player); slot++) {
+    if (!player.enhancers.some((e) => e.slot === slot)) return slot;
+  }
+  return null;
+}
+
+export function html(player: PlayerState, tab: TabId, extra: ScreenData): string {
   if (tab === 'base') {
+    const maxSend = TELEPORT_MAX_SEND[player.structures.teleport];
+    const canSend = extra.depositOpen === true && storageUsed(player) > 0;
     return `
       <h2>База</h2>
       ${structureList(player)
@@ -4435,25 +4498,26 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
           const cost = upgradeCost(player, s.id);
           const costText = cost ? `${cost.amount} ${COLOR_NAMES[cost.color]} +${cost.level}` : 'максимум';
           return `<div class="card"><b>${s.name}</b> · ур. ${s.level}
-            <div class="dim">${s.hint}: ${structureEffect(player, s.id, s.level)}</div>
-            <button data-upgrade="${s.id}" ${cost ? '' : 'disabled'}>Улучшить: ${costText}</button></div>`;
+            <div class="dim">${s.hint}: ${structureEffect(s.id, s.level)}</div>
+            <button data-upgrade="${s.id}" ${canUpgrade(player, s.id) ? '' : 'disabled'}>Улучшить: ${costText}</button></div>`;
         })
         .join('')}
       <h3>Переработка</h3>
       <div class="card">
         <select id="process-level">${ORE_LEVELS.map((l) => `<option value="${l}">+${l}</option>`).join('')}</select>
         <select id="process-color">${ALL_COLORS.map((c) => `<option value="${c}">${COLOR_NAMES[c]}</option>`).join('')}</select>
-        <button data-action="process">Переработать 10</button>
+        <button data-action="process">Переработать ${PROCESS_BATCH}</button>
         <div class="dim">Усилителей: ${player.enhancers.length}</div>
       </div>
       <h3>Телепорт</h3>
       <div class="card">
-        <button data-action="send">Отправить всю руду в котёл</button>
-        <div class="dim">${extra.depositOpen ? 'Окно сдачи открыто' : 'Окно сдачи закрыто — откроется за 3 часа до ЧВ'}</div>
+        <button data-action="send" ${canSend ? '' : 'disabled'}>Отправить до ${maxSend} руды в котёл</button>
+        <div class="dim">${extra.depositOpen ? 'Окно сдачи открыто' : `Окно сдачи закрыто — откроется за ${DEPOSIT_HOURS} ч. до ЧВ`}</div>
       </div>`;
   }
 
   if (tab === 'drill') {
+    const freeSlot = firstFreeSlot(player);
     return `
       <h2>Бур ${player.drill}</h2>
       <div class="card"><label><input type="checkbox" data-action="autotap" ${player.autoTap ? 'checked' : ''}/> Авто-тап</label></div>
@@ -4465,16 +4529,20 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       <h3>Усилители</h3>
       ${player.enhancers
         .filter((e) => e.slot === null)
-        .map((e) => `<div class="card item lvl-${e.level}">${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
-          <button data-equip="${e.id}">Надеть</button>
-          <button data-merge="${e.id}">Слить</button></div>`)
+        .map((e) => {
+          const partner = player.enhancers.some((o) => o.id !== e.id && o.slot === null && o.type === e.type && o.level === e.level);
+          const canMerge = partner && e.level < MAX_ENHANCER_LEVEL;
+          return `<div class="card item lvl-${e.level}">${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
+          <button data-equip="${e.id}" ${freeSlot === null ? 'disabled' : ''}>Надеть</button>
+          <button data-merge="${e.id}" ${canMerge ? '' : 'disabled'}>Слить</button></div>`;
+        })
         .join('') || '<div class="dim">Нет свободных усилителей</div>'}`;
   }
 
   if (tab === 'comm') {
     return `
       <h2>Связь</h2>
-      <div class="dim">Слотов: ${player.commands.length}/${COMM_SLOTS[player.structures.comm]}</div>
+      <div class="dim">Слотов: ${player.commands.length}/${COMM_SLOTS[player.structures.comm]} · энергия ${formatNumber(player.energy)}/${formatNumber(energyCapacity(player))}</div>
       ${player.commands
         .map((c) => {
           const action = !c.accepted
@@ -4490,16 +4558,17 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
   }
 
   if (tab === 'profile') {
+    const ranking = extra.ranking ?? [];
     return `
-      <h2>${player.name}</h2>
+      <h2>${escapeHtml(player.name)}</h2>
       <div class="card">Фракция: ${factionName(player)}<br/>Вклад: ${player.contribution}<br/>Отправлено руды: ${player.deposited}</div>
       <h3>Фракции</h3>
       ${extra.factions
         ? extra.factions
-            .map((f: FactionRow) => {
-              const rank = extra.ranking.find((r: RankRow) => r.faction === f.id);
+            .map((f) => {
+              const rank = ranking.find((r) => r.faction === f.id);
               return `<div class="card${f.id === player.faction ? ' mine' : ''}"><b>${FACTION_NAMES[f.id]}</b>${rank ? ` · ${rank.place} место` : ''}
-                <div class="dim">Сезонный зачёт: ${f.seasonScore} · котёл: ${f.pot} · буров 5 ур.: ${f.drill5Count}/${SEASON_DRILL5_TARGET}</div></div>`;
+                <div class="dim">Сезонный зачёт: ${f.seasonScore} · котёл: ${f.pot} · буров ${MAX_DRILL_LEVEL} ур.: ${f.drill5Count}/${SEASON_DRILL5_TARGET}</div></div>`;
             })
             .join('')
         : '<div class="dim">Нет данных</div>'}
@@ -4507,7 +4576,7 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       ${factionWeapons(player)
         .map(
           (w) => `<div class="card"><b>${w.name}</b> · ${w.cost} очков
-            ${player.weapons.includes(w.id) ? '<span class="dim">куплено</span>' : `<button data-buy="${w.id}">Купить</button>`}</div>`
+            ${player.weapons.includes(w.id) ? '<span class="dim">куплено</span>' : `<button data-buy="${w.id}" ${player.contribution >= w.cost ? '' : 'disabled'}>Купить</button>`}</div>`
         )
         .join('')}
       <button data-action="desant">Высадка</button>`;
@@ -4518,16 +4587,16 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       return `
       <h2>Высадка</h2>
       <div class="card">Сезон начнётся с первой чип-войны.<br/>До неё места фракций не определяются, жетон десанта не выдаётся.</div>
-      <div class="card">Ближайшая ЧВ через <b>${formatTime(extra.nextChipWarAt - Date.now())}</b></div>`;
+      <div class="card">Ближайшая ЧВ через <b>${formatTime((extra.nextChipWarAt ?? 0) - Date.now())}</b></div>`;
     }
     return `
       <h2>Высадка</h2>
       <div class="card">Место фракции: <b>${extra.place ?? '—'}</b><br/>Множитель стартовых ресурсов: <b>×${extra.multiplier ?? 1}</b><br/>${extra.final ? 'Сезон завершён — жетон финальный' : 'Сезон идёт — жетон обновится после следующей ЧВ'}</div>
       <div class="card"><div class="dim">Отставание от следующего места</div><b>${extra.gapText ?? '—'}</b></div>
-      <div class="card"><div class="dim">Прогресс сезона: игроки с буром 5</div>
+      <div class="card"><div class="dim">Прогресс сезона: игроки с буром ${MAX_DRILL_LEVEL}</div>
         ${(extra.factions ?? [])
           .map(
-            (f: FactionRow) =>
+            (f) =>
               `<div class="quota-row"><span>${FACTION_NAMES[f.id]}</span><i class="bar"><i style="width:${Math.min(100, (f.drill5Count / SEASON_DRILL5_TARGET) * 100)}%"></i></i><b>${f.drill5Count}/${SEASON_DRILL5_TARGET}</b></div>`
           )
           .join('')}
@@ -4543,7 +4612,7 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
   const player = store.player;
   if (!player || tab === 'mine') return;
   const seq = ++renderSeq;
-  const extra: Record<string, any> = {};
+  const extra: ScreenData = {};
   if (tab === 'profile' || tab === 'desant') {
     const faction = await request<{ factions: FactionRow[]; ranking: RankRow[] }>('GET', '/api/faction');
     extra.factions = faction.factions;
@@ -4565,33 +4634,39 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
       extra.multiplier = desant.multiplier;
       extra.final = desant.final;
       extra.secondGameUrl = desant.secondGameUrl;
-      const mine = extra.ranking.find((r: RankRow) => r.faction === player.faction);
-      const above = mine ? extra.ranking.find((r: RankRow) => r.place === mine.place - 1) : undefined;
+      const ranking = extra.ranking ?? [];
+      const mine = ranking.find((r) => r.faction === player.faction);
+      const above = mine ? ranking.find((r) => r.place === mine.place - 1) : undefined;
       extra.gapText = !mine || !above
         ? 'Фракция лидирует'
         : above.score > mine.score
           ? `${above.score - mine.score} руды до ${above.place} места`
-          : 'Равный зачёт — место решают буры 5 и время';
+          : `Равный зачёт — место решают буры ${MAX_DRILL_LEVEL} и время`;
     }
   }
   // Пока летел ответ, экран могли переключить или обновить ещё раз: устаревший ответ не рисуем.
   if (seq !== renderSeq) return;
+  // Признак открытого экрана для проверок в браузере.
   root.dataset.tab = tab;
   root.innerHTML = html(player, tab, extra);
   bind(root, tab);
 }
 
-function firstFreeSlot(player: PlayerState): number {
-  for (let slot = 0; slot < slotCount(player); slot++) {
-    if (!player.enhancers.some((e) => e.slot === slot)) return slot;
-  }
-  return 0;
-}
-
 function bind(root: HTMLElement, tab: TabId): void {
   const player = store.player!;
-  const rerender = () => void renderScreen(tab, root);
-  const act = (path: string, body: unknown) => void store.run(path, body).then(rerender).catch(() => {});
+  const rerender = () => renderScreen(tab, root).catch((error: unknown) => showToast(errorText(error)));
+  const act = (path: string, body: unknown, done?: (data: any) => void) =>
+    void store
+      .run(path, body)
+      .then((data) => {
+        done?.(data);
+        return rerender();
+      })
+      .catch((error: unknown) => {
+        showToast(errorText(error));
+        // Вернуть экран к состоянию сервера: например, тумблер авто-тапа после отказа.
+        return rerender();
+      });
 
   root.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((b) =>
     b.addEventListener('click', () => act('/api/upgrade', { structure: b.dataset.upgrade }))
@@ -4601,12 +4676,17 @@ function bind(root: HTMLElement, tab: TabId): void {
     const color = (root.querySelector('#process-color') as HTMLSelectElement).value as OreColor;
     act('/api/process', { level, color });
   });
-  root.querySelector('[data-action="send"]')?.addEventListener('click', () => act('/api/teleport/send', { amount: 1_000_000 }));
+  root.querySelector('[data-action="send"]')?.addEventListener('click', () =>
+    act('/api/teleport/send', { amount: 1_000_000 }, (data: { sent: number }) => showToast(`Отправлено руды: ${data.sent}`))
+  );
   root.querySelector<HTMLInputElement>('[data-action="autotap"]')?.addEventListener('change', (event) =>
     act('/api/autotap', { on: (event.target as HTMLInputElement).checked })
   );
   root.querySelectorAll<HTMLButtonElement>('[data-equip]').forEach((b) =>
-    b.addEventListener('click', () => act('/api/equip', { id: b.dataset.equip, slot: firstFreeSlot(player) }))
+    b.addEventListener('click', () => {
+      const slot = firstFreeSlot(player);
+      if (slot !== null) act('/api/equip', { id: b.dataset.equip, slot });
+    })
   );
   root.querySelectorAll<HTMLButtonElement>('[data-unequip]').forEach((b) =>
     b.addEventListener('click', () => act('/api/unequip', { id: b.dataset.unequip }))
@@ -4630,6 +4710,58 @@ function bind(root: HTMLElement, tab: TabId): void {
   root.querySelector('[data-action="desant"]')?.addEventListener('click', () => {
     document.dispatchEvent(new CustomEvent('novus:open', { detail: 'desant' }));
   });
+}
+```
+
+- [ ] **Step 2b: Написать `apps/client/src/ui/toast.ts` и дополнить `apps/client/src/ui/format.ts`**
+
+Отклонённое действие должно объяснять причину: сервер отвечает короткими кодами (`invalid action`,
+`deposit window closed`), игроку нужен русский текст. Тост виден поверх любого экрана и не зависит от прокрутки.
+
+```ts
+/** Всплывающая строка над навигацией: причины отказов и подтверждения действий. */
+const TOAST_MS = 4000;
+
+let toast: HTMLElement | null = null;
+let timer: number | null = null;
+
+export function mountToast(root: HTMLElement): void {
+  toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.setAttribute('role', 'status');
+  root.appendChild(toast);
+}
+
+export function showToast(message: string): void {
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add('open');
+  if (timer !== null) window.clearTimeout(timer);
+  timer = window.setTimeout(() => toast?.classList.remove('open'), TOAST_MS);
+}
+```
+
+В `apps/client/src/ui/format.ts` добавить импорты `DEPOSIT_WINDOW_MS` из `@novus/shared` и `ApiError` из `../api`,
+а в конец файла — две функции:
+
+```ts
+const HTML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Экранирует пользовательский текст (имя игрока) перед вставкой в разметку. */
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => HTML_ENTITIES[ch]);
+}
+
+/** Причина отказа по-русски: сервер отвечает короткими кодами без текста для игрока. */
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 400) return 'Не хватает ресурсов или действие недоступно';
+    if (error.status === 401) return 'Сессия истекла — перезапустите игру';
+    if (error.status === 403) return `Окно сдачи закрыто — откроется за ${Math.round(DEPOSIT_WINDOW_MS / 3_600_000)} ч. до ЧВ`;
+    if (error.status === 429) return 'Слишком много действий — подождите секунду';
+    if (error.status >= 500) return 'Сервер недоступен — попробуйте позже';
+  }
+  return 'Не удалось выполнить действие — проверьте соединение';
 }
 ```
 
@@ -4690,10 +4822,13 @@ export function connectLive(onChipWar: () => void): () => void {
 
 ```ts
 import { LIVE_EVENT } from '../live';
+import { errorText } from './format';
 import { renderScreen } from './screens';
 import { TABS, type TabId } from './tabs';
+import { mountToast, showToast } from './toast';
 
 export function mountScreens(root: HTMLElement): void {
+  mountToast(root);
   const panel = document.createElement('div');
   panel.className = 'panel';
   const nav = document.createElement('nav');
@@ -4703,12 +4838,17 @@ export function mountScreens(root: HTMLElement): void {
   let current: TabId = 'mine';
   const open = (tab: TabId) => {
     current = tab;
+    // «Высадка» открывается поверх «Профиля»: подсвечиваем его.
+    const active = tab === 'desant' ? 'profile' : tab;
+    nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      button.classList.toggle('active', button.dataset.tab === active);
+    });
     if (tab === 'mine') {
       panel.classList.remove('open');
       return;
     }
     panel.classList.add('open');
-    void renderScreen(tab, panel).catch(() => {});
+    void renderScreen(tab, panel).catch((error: unknown) => showToast(errorText(error)));
   };
 
   nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
@@ -4717,9 +4857,10 @@ export function mountScreens(root: HTMLElement): void {
   document.addEventListener('novus:open', (event) => open((event as CustomEvent<TabId>).detail));
   // Котёл и рейтинг меняются на сервере: перерисовываем открытый экран.
   document.addEventListener(LIVE_EVENT, () => {
-    if (current !== 'mine') void renderScreen(current, panel).catch(() => {});
+    if (current !== 'mine') void renderScreen(current, panel).catch((error: unknown) => showToast(errorText(error)));
   });
   root.append(panel, nav);
+  open('mine');
 }
 ```
 
@@ -4769,6 +4910,129 @@ export function mountScreens(root: HTMLElement): void {
 textarea { width: 100%; height: 90px; background: #0b0f1a; color: var(--dim); border: 1px solid var(--line); border-radius: 6px; font-family: monospace; font-size: 10px; }
 .onboarding { margin: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; width: min(320px, 90vw); }
 .onboarding button { padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
+.nav button.active { color: var(--accent); }
+.toast { position: absolute; left: 12px; right: 12px; bottom: 68px; z-index: 5; padding: 10px 12px; background: #2a1420; border: 1px solid #ff8a93; border-radius: 8px; color: #ffd9dd; font-size: 13px; display: none; }
+.toast.open { display: block; }
+```
+
+- [ ] **Step 4a: Тесты экранов — `apps/client/test/screens.test.ts`**
+
+`html()` — чистая функция, её ветки проверяются без браузера; `renderScreen` с подменённым
+`request` кодирует правило «до первой ЧВ жетон не запрашивается».
+
+```ts
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_DRILL_LEVEL, PROCESS_BATCH, TELEPORT_MAX_SEND, createPlayerState, type PlayerState } from '@novus/shared';
+
+const { requests } = vi.hoisted(() => ({ requests: [] as string[] }));
+
+vi.mock('../src/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api')>();
+  return {
+    ...actual,
+    request: vi.fn(async (_method: string, path: string) => {
+      requests.push(path);
+      if (path === '/api/faction') {
+        return {
+          factions: [
+            { id: 'crystal', pot: 10, seasonScore: 0, drill5Count: 0 },
+            { id: 'vortex', pot: 0, seasonScore: 0, drill5Count: 0 },
+            { id: 'shadow', pot: 0, seasonScore: 0, drill5Count: 0 }
+          ],
+          ranking: []
+        };
+      }
+      if (path === '/api/season') return { season: { state: 'pending' }, nextChipWarAt: Date.now() + 3_600_000, depositOpen: false };
+      throw new actual.ApiError(404, { error: 'unexpected' });
+    })
+  };
+});
+
+import { ApiError } from '../src/api';
+import { store } from '../src/store';
+import { errorText } from '../src/ui/format';
+import { html, renderScreen } from '../src/ui/screens';
+
+function player(overrides: Partial<PlayerState> = {}): PlayerState {
+  return { ...createPlayerState('p1', 'Тест', 'crystal', Date.now()), ...overrides };
+}
+
+/** Заглушка корня экрана: разметки нет, обработчикам нечего привязывать. */
+function fakeRoot(): HTMLElement {
+  return { dataset: {}, innerHTML: '', querySelector: () => null, querySelectorAll: () => [] } as unknown as HTMLElement;
+}
+
+beforeEach(() => {
+  requests.length = 0;
+});
+
+describe('экраны', () => {
+  it('до первой ЧВ на экране Высадки нет жетона', () => {
+    const markup = html(player(), 'desant', { seasonState: 'pending', nextChipWarAt: Date.now() + 1000 });
+    expect(markup).not.toContain('desant-token');
+    expect(markup).toContain('Сезон начнётся с первой чип-войны');
+  });
+
+  it('до первой ЧВ экран Высадки не запрашивает жетон', async () => {
+    store.setPlayer(player());
+    await renderScreen('desant', fakeRoot());
+    expect(requests).toContain('/api/faction');
+    expect(requests).not.toContain('/api/desant');
+  });
+
+  it('пока в рейтинге нет мест, профиль не показывает место', () => {
+    const markup = html(player(), 'profile', { factions: [{ id: 'crystal', pot: 10, seasonScore: 0, drill5Count: 0 }], ranking: [] });
+    expect(markup).not.toContain('место');
+    expect(markup).toContain(`буров ${MAX_DRILL_LEVEL} ур.`);
+  });
+
+  it('кнопка улучшения неактивна без руды и при максимуме', () => {
+    expect(html(player(), 'base', { depositOpen: false })).toContain('data-upgrade="storage" disabled');
+    const rich = player({ stock: { '1:black': 100 } });
+    expect(html(rich, 'base', { depositOpen: false })).not.toContain('data-upgrade="storage" disabled');
+    const maxed = player({ structures: { storage: 5, reactor: 1, comm: 1, teleport: 1 } });
+    const markup = html(maxed, 'base', { depositOpen: false });
+    expect(markup).toContain('data-upgrade="storage" disabled');
+    expect(markup).toContain('максимум');
+  });
+
+  it('подписи берут числа из конфига', () => {
+    const markup = html(player({ stock: { '1:red': 10 } }), 'base', { depositOpen: true });
+    expect(markup).toContain(`Переработать ${PROCESS_BATCH}`);
+    expect(markup).toContain(`Отправить до ${TELEPORT_MAX_SEND[1]} руды`);
+  });
+
+  it('сдача недоступна вне окна и с пустым хранилищем', () => {
+    expect(html(player({ stock: { '1:red': 10 } }), 'base', { depositOpen: false })).toContain('data-action="send" disabled');
+    expect(html(player(), 'base', { depositOpen: true })).toContain('data-action="send" disabled');
+    expect(html(player({ stock: { '1:red': 10 } }), 'base', { depositOpen: true })).not.toContain('data-action="send" disabled');
+  });
+
+  it('имя игрока не ломает разметку', () => {
+    const markup = html(player({ name: '<b>Вася</b>' }), 'profile', { factions: [], ranking: [] });
+    expect(markup).toContain('&lt;b&gt;Вася&lt;/b&gt;');
+    expect(markup).not.toContain('<b>Вася</b>');
+  });
+
+  it('без свободного слота «Надеть» неактивна', () => {
+    const full = player({
+      drill: 1,
+      enhancers: [
+        { id: 'e1', type: 'might', level: 1, slot: 0 },
+        { id: 'e2', type: 'flow', level: 1, slot: null }
+      ]
+    });
+    expect(html(full, 'drill', {})).toContain('data-equip="e2" disabled');
+    const free = player({ drill: 1, enhancers: [{ id: 'e2', type: 'flow', level: 1, slot: null }] });
+    expect(html(free, 'drill', {})).not.toContain('data-equip="e2" disabled');
+  });
+
+  it('текст отказа понятен игроку', () => {
+    expect(errorText(new ApiError(403, { error: 'deposit window closed' }))).toContain('Окно сдачи закрыто');
+    expect(errorText(new ApiError(400, { error: 'invalid action' }))).toContain('Не хватает ресурсов');
+    expect(errorText(new TypeError('network'))).toContain('соединение');
+  });
+});
 ```
 
 - [ ] **Step 5: Проверить типы, тесты и сборку**
@@ -4781,6 +5045,12 @@ Expected: без ошибок, тесты зелёные.
 ```bash
 git add apps/client
 git commit -m "feat: base, drill, comm, profile and desant screens with bottom navigation"
+```
+Коммит правок по итогам ревью (после первого коммита задачи):
+
+```bash
+git add apps/client shared apps/server
+git commit -m "fix: screens report rejected actions, take numbers from config and label the teleport honestly"
 ```
 
 ---
