@@ -1,6 +1,7 @@
 import {
   ALL_COLORS,
   BASE_COLORS,
+  BASE_TAP_POWER,
   DRILL_LEVEL_BONUS,
   ENHANCER_AUTOTAP_PER_LEVEL,
   ENHANCER_POWER_PER_LEVEL,
@@ -10,6 +11,7 @@ import {
   ORE_LEVELS,
   QUOTA,
   RARE_BASE_CHANCE,
+  RARE_DROP_AMOUNT,
   STORAGE_CAPACITY,
   WEAPONS
 } from '../config';
@@ -38,7 +40,7 @@ export function weaponBonus(state: PlayerState): { power: number; rare: number; 
 }
 
 export function tapPower(state: PlayerState): number {
-  return 1 + enhancerLevel(state, 'might') * ENHANCER_POWER_PER_LEVEL + weaponBonus(state).power;
+  return BASE_TAP_POWER + enhancerLevel(state, 'might') * ENHANCER_POWER_PER_LEVEL + weaponBonus(state).power;
 }
 
 export function rareChance(state: PlayerState): number {
@@ -71,7 +73,7 @@ export function rollTap(state: PlayerState, rng: Rng): TapResult {
   const level = rollOreLevel(state, rng);
   const color = BASE_COLORS[Math.floor(rng.next() * BASE_COLORS.length)];
   const base = { level, color, amount: tapPower(state) };
-  const rare = rng.next() < rareChance(state) ? { level, color: 'rare' as OreColor, amount: 1 } : null;
+  const rare = rng.next() < rareChance(state) ? { level, color: 'rare' as OreColor, amount: RARE_DROP_AMOUNT } : null;
   return { base, rare };
 }
 

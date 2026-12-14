@@ -10,6 +10,10 @@ export const QUOTA: Record<OreColor, number> = { red: 100, blue: 100, green: 100
 export const LEVEL_BASE_CHANCE: Record<OreLevel, number> = { 1: 1, 2: 0.25, 3: 0.1, 4: 0.04, 5: 0.015 };
 export const DRILL_LEVEL_BONUS = 0.15;
 export const RARE_BASE_CHANCE = 0.1;
+/** Базовая сила тапа без усилителей и оружия. */
+export const BASE_TAP_POWER = 1;
+/** Сколько единиц редкой руды даёт один редкий бросок. */
+export const RARE_DROP_AMOUNT = 1;
 
 export const ENHANCER_BY_COLOR: Record<BaseColor, EnhancerType> = {
   red: 'might',
@@ -87,7 +91,7 @@ export const PROCESS_RARE_LEVEL = 2;
 export const CHIPWAR_HOUR_UTC = 17;
 export const CHIPWAR_MINUTE_UTC = 0;
 export const DEPOSIT_WINDOW_MS = 3 * 3600 * 1000;
-export const SEASON_DRILL5_TARGET = 1000;
+export const SEASON_DRILL5_TARGET = 500;
 export const SEASON_MAX_DAYS = 60;
 export const PLACE_MULTIPLIER = [1.5, 1.2, 1.0];
 
