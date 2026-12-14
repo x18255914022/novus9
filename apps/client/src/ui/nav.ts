@@ -1,8 +1,11 @@
 import { LIVE_EVENT } from '../live';
+import { errorText } from './format';
 import { renderScreen } from './screens';
 import { TABS, type TabId } from './tabs';
+import { mountToast, showToast } from './toast';
 
 export function mountScreens(root: HTMLElement): void {
+  mountToast(root);
   const panel = document.createElement('div');
   panel.className = 'panel';
   const nav = document.createElement('nav');
@@ -12,12 +15,17 @@ export function mountScreens(root: HTMLElement): void {
   let current: TabId = 'mine';
   const open = (tab: TabId) => {
     current = tab;
+    // «Высадка» открывается поверх «Профиля»: подсвечиваем его.
+    const active = tab === 'desant' ? 'profile' : tab;
+    nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      button.classList.toggle('active', button.dataset.tab === active);
+    });
     if (tab === 'mine') {
       panel.classList.remove('open');
       return;
     }
     panel.classList.add('open');
-    void renderScreen(tab, panel).catch(() => {});
+    void renderScreen(tab, panel).catch((error: unknown) => showToast(errorText(error)));
   };
 
   nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
@@ -26,7 +34,8 @@ export function mountScreens(root: HTMLElement): void {
   document.addEventListener('novus:open', (event) => open((event as CustomEvent<TabId>).detail));
   // Котёл и рейтинг меняются на сервере: перерисовываем открытый экран.
   document.addEventListener(LIVE_EVENT, () => {
-    if (current !== 'mine') void renderScreen(current, panel).catch(() => {});
+    if (current !== 'mine') void renderScreen(current, panel).catch((error: unknown) => showToast(errorText(error)));
   });
   root.append(panel, nav);
+  open('mine');
 }

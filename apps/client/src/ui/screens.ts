@@ -2,15 +2,22 @@ import {
   ALL_COLORS,
   COMMAND_ENERGY_COST,
   COMM_SLOTS,
+  DEPOSIT_WINDOW_MS,
   FACTION_NAMES,
+  MAX_DRILL_LEVEL,
+  MAX_ENHANCER_LEVEL,
   ORE_LEVELS,
-  SEASON_DRILL5_TARGET,
+  PROCESS_BATCH,
   REACTOR_CAPACITY,
   REACTOR_GEN,
+  SEASON_DRILL5_TARGET,
   STORAGE_CAPACITY,
   TELEPORT_ENERGY_PER_UNIT,
   TELEPORT_MAX_SEND,
+  energyCapacity,
+  oreKey,
   slotCount,
+  storageUsed,
   upgradeCost,
   type FactionId,
   type OreColor,
@@ -20,8 +27,9 @@ import {
 } from '@novus/shared';
 import { request } from '../api';
 import { store } from '../store';
-import { COLOR_NAMES, formatTime, levelBadge } from './format';
+import { COLOR_NAMES, errorText, escapeHtml, formatNumber, formatTime, levelBadge } from './format';
 import { COMMAND_KIND_NAMES, ENHANCER_NAMES, factionName, factionWeapons, structureList, type TabId } from './tabs';
+import { showToast } from './toast';
 
 interface FactionRow {
   id: FactionId;
@@ -37,18 +45,50 @@ interface RankRow {
   multiplier: number;
 }
 
+/** Данные экрана, которых нет в состоянии игрока: приходят с сервера. */
+interface ScreenData {
+  factions?: FactionRow[];
+  ranking?: RankRow[];
+  depositOpen?: boolean;
+  seasonState?: string;
+  nextChipWarAt?: number;
+  token?: string;
+  place?: number;
+  multiplier?: number;
+  final?: boolean;
+  secondGameUrl?: string;
+  gapText?: string;
+}
+
 /** Номер последнего рендера: устаревший ответ не должен перерисовывать экран. */
 let renderSeq = 0;
 
-function structureEffect(player: PlayerState, id: StructureId, level: number): string {
+const DEPOSIT_HOURS = Math.round(DEPOSIT_WINDOW_MS / 3_600_000);
+
+function structureEffect(id: StructureId, level: number): string {
   if (id === 'storage') return `вместимость ${STORAGE_CAPACITY[level]}`;
   if (id === 'reactor') return `${REACTOR_GEN[level]}/с, ёмкость ${REACTOR_CAPACITY[level]}`;
   if (id === 'comm') return `слотов ${COMM_SLOTS[level]}`;
   return `${TELEPORT_MAX_SEND[level]} за передачу, ${TELEPORT_ENERGY_PER_UNIT[level]} энергии за единицу`;
 }
 
-function html(player: PlayerState, tab: TabId, extra: Record<string, any>): string {
+/** Хватает ли руды на улучшение: только для показа кнопки, прогресс считает сервер. */
+function canUpgrade(player: PlayerState, id: StructureId): boolean {
+  const cost = upgradeCost(player, id);
+  return cost !== null && (player.stock[oreKey(cost.level, cost.color)] ?? 0) >= cost.amount;
+}
+
+function firstFreeSlot(player: PlayerState): number | null {
+  for (let slot = 0; slot < slotCount(player); slot++) {
+    if (!player.enhancers.some((e) => e.slot === slot)) return slot;
+  }
+  return null;
+}
+
+export function html(player: PlayerState, tab: TabId, extra: ScreenData): string {
   if (tab === 'base') {
+    const maxSend = TELEPORT_MAX_SEND[player.structures.teleport];
+    const canSend = extra.depositOpen === true && storageUsed(player) > 0;
     return `
       <h2>База</h2>
       ${structureList(player)
@@ -56,25 +96,26 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
           const cost = upgradeCost(player, s.id);
           const costText = cost ? `${cost.amount} ${COLOR_NAMES[cost.color]} +${cost.level}` : 'максимум';
           return `<div class="card"><b>${s.name}</b> · ур. ${s.level}
-            <div class="dim">${s.hint}: ${structureEffect(player, s.id, s.level)}</div>
-            <button data-upgrade="${s.id}" ${cost ? '' : 'disabled'}>Улучшить: ${costText}</button></div>`;
+            <div class="dim">${s.hint}: ${structureEffect(s.id, s.level)}</div>
+            <button data-upgrade="${s.id}" ${canUpgrade(player, s.id) ? '' : 'disabled'}>Улучшить: ${costText}</button></div>`;
         })
         .join('')}
       <h3>Переработка</h3>
       <div class="card">
         <select id="process-level">${ORE_LEVELS.map((l) => `<option value="${l}">+${l}</option>`).join('')}</select>
         <select id="process-color">${ALL_COLORS.map((c) => `<option value="${c}">${COLOR_NAMES[c]}</option>`).join('')}</select>
-        <button data-action="process">Переработать 10</button>
+        <button data-action="process">Переработать ${PROCESS_BATCH}</button>
         <div class="dim">Усилителей: ${player.enhancers.length}</div>
       </div>
       <h3>Телепорт</h3>
       <div class="card">
-        <button data-action="send">Отправить всю руду в котёл</button>
-        <div class="dim">${extra.depositOpen ? 'Окно сдачи открыто' : 'Окно сдачи закрыто — откроется за 3 часа до ЧВ'}</div>
+        <button data-action="send" ${canSend ? '' : 'disabled'}>Отправить до ${maxSend} руды в котёл</button>
+        <div class="dim">${extra.depositOpen ? 'Окно сдачи открыто' : `Окно сдачи закрыто — откроется за ${DEPOSIT_HOURS} ч. до ЧВ`}</div>
       </div>`;
   }
 
   if (tab === 'drill') {
+    const freeSlot = firstFreeSlot(player);
     return `
       <h2>Бур ${player.drill}</h2>
       <div class="card"><label><input type="checkbox" data-action="autotap" ${player.autoTap ? 'checked' : ''}/> Авто-тап</label></div>
@@ -86,17 +127,20 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       <h3>Усилители</h3>
       ${player.enhancers
         .filter((e) => e.slot === null)
-        .map((e) => `<div class="card item lvl-${e.level}">${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
-          <button data-equip="${e.id}">Надеть</button>
-          <button data-merge="${e.id}">Слить</button></div>`)
-        .join('') || '<div class="dim">Нет свободных усилителей</div>'}
-      `;
+        .map((e) => {
+          const partner = player.enhancers.some((o) => o.id !== e.id && o.slot === null && o.type === e.type && o.level === e.level);
+          const canMerge = partner && e.level < MAX_ENHANCER_LEVEL;
+          return `<div class="card item lvl-${e.level}">${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
+          <button data-equip="${e.id}" ${freeSlot === null ? 'disabled' : ''}>Надеть</button>
+          <button data-merge="${e.id}" ${canMerge ? '' : 'disabled'}>Слить</button></div>`;
+        })
+        .join('') || '<div class="dim">Нет свободных усилителей</div>'}`;
   }
 
   if (tab === 'comm') {
     return `
       <h2>Связь</h2>
-      <div class="dim">Слотов: ${player.commands.length}/${COMM_SLOTS[player.structures.comm]}</div>
+      <div class="dim">Слотов: ${player.commands.length}/${COMM_SLOTS[player.structures.comm]} · энергия ${formatNumber(player.energy)}/${formatNumber(energyCapacity(player))}</div>
       ${player.commands
         .map((c) => {
           const action = !c.accepted
@@ -108,21 +152,21 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
             <div class="dim">${c.progress}/${c.target} · награда ${c.rewardContribution} вклада, ${c.rewardEnergy} энергии</div>
             ${action}</div>`;
         })
-        .join('') || '<div class="dim">Приказов нет</div>'}
-      `;
+        .join('') || '<div class="dim">Приказов нет</div>'}`;
   }
 
   if (tab === 'profile') {
+    const ranking = extra.ranking ?? [];
     return `
-      <h2>${player.name}</h2>
+      <h2>${escapeHtml(player.name)}</h2>
       <div class="card">Фракция: ${factionName(player)}<br/>Вклад: ${player.contribution}<br/>Отправлено руды: ${player.deposited}</div>
       <h3>Фракции</h3>
       ${extra.factions
         ? extra.factions
-            .map((f: FactionRow) => {
-              const rank = extra.ranking.find((r: RankRow) => r.faction === f.id);
+            .map((f) => {
+              const rank = ranking.find((r) => r.faction === f.id);
               return `<div class="card${f.id === player.faction ? ' mine' : ''}"><b>${FACTION_NAMES[f.id]}</b>${rank ? ` · ${rank.place} место` : ''}
-                <div class="dim">Сезонный зачёт: ${f.seasonScore} · котёл: ${f.pot} · буров 5 ур.: ${f.drill5Count}/${SEASON_DRILL5_TARGET}</div></div>`;
+                <div class="dim">Сезонный зачёт: ${f.seasonScore} · котёл: ${f.pot} · буров ${MAX_DRILL_LEVEL} ур.: ${f.drill5Count}/${SEASON_DRILL5_TARGET}</div></div>`;
             })
             .join('')
         : '<div class="dim">Нет данных</div>'}
@@ -130,7 +174,7 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       ${factionWeapons(player)
         .map(
           (w) => `<div class="card"><b>${w.name}</b> · ${w.cost} очков
-            ${player.weapons.includes(w.id) ? '<span class="dim">куплено</span>' : `<button data-buy="${w.id}">Купить</button>`}</div>`
+            ${player.weapons.includes(w.id) ? '<span class="dim">куплено</span>' : `<button data-buy="${w.id}" ${player.contribution >= w.cost ? '' : 'disabled'}>Купить</button>`}</div>`
         )
         .join('')}
       <button data-action="desant">Высадка</button>`;
@@ -141,16 +185,16 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       return `
       <h2>Высадка</h2>
       <div class="card">Сезон начнётся с первой чип-войны.<br/>До неё места фракций не определяются, жетон десанта не выдаётся.</div>
-      <div class="card">Ближайшая ЧВ через <b>${formatTime(extra.nextChipWarAt - Date.now())}</b></div>`;
+      <div class="card">Ближайшая ЧВ через <b>${formatTime((extra.nextChipWarAt ?? 0) - Date.now())}</b></div>`;
     }
     return `
       <h2>Высадка</h2>
       <div class="card">Место фракции: <b>${extra.place ?? '—'}</b><br/>Множитель стартовых ресурсов: <b>×${extra.multiplier ?? 1}</b><br/>${extra.final ? 'Сезон завершён — жетон финальный' : 'Сезон идёт — жетон обновится после следующей ЧВ'}</div>
       <div class="card"><div class="dim">Отставание от следующего места</div><b>${extra.gapText ?? '—'}</b></div>
-      <div class="card"><div class="dim">Прогресс сезона: игроки с буром 5</div>
+      <div class="card"><div class="dim">Прогресс сезона: игроки с буром ${MAX_DRILL_LEVEL}</div>
         ${(extra.factions ?? [])
           .map(
-            (f: FactionRow) =>
+            (f) =>
               `<div class="quota-row"><span>${FACTION_NAMES[f.id]}</span><i class="bar"><i style="width:${Math.min(100, (f.drill5Count / SEASON_DRILL5_TARGET) * 100)}%"></i></i><b>${f.drill5Count}/${SEASON_DRILL5_TARGET}</b></div>`
           )
           .join('')}
@@ -166,7 +210,7 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
   const player = store.player;
   if (!player || tab === 'mine') return;
   const seq = ++renderSeq;
-  const extra: Record<string, any> = {};
+  const extra: ScreenData = {};
   if (tab === 'profile' || tab === 'desant') {
     const faction = await request<{ factions: FactionRow[]; ranking: RankRow[] }>('GET', '/api/faction');
     extra.factions = faction.factions;
@@ -188,33 +232,39 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
       extra.multiplier = desant.multiplier;
       extra.final = desant.final;
       extra.secondGameUrl = desant.secondGameUrl;
-      const mine = extra.ranking.find((r: RankRow) => r.faction === player.faction);
-      const above = mine ? extra.ranking.find((r: RankRow) => r.place === mine.place - 1) : undefined;
+      const ranking = extra.ranking ?? [];
+      const mine = ranking.find((r) => r.faction === player.faction);
+      const above = mine ? ranking.find((r) => r.place === mine.place - 1) : undefined;
       extra.gapText = !mine || !above
         ? 'Фракция лидирует'
         : above.score > mine.score
           ? `${above.score - mine.score} руды до ${above.place} места`
-          : 'Равный зачёт — место решают буры 5 и время';
+          : `Равный зачёт — место решают буры ${MAX_DRILL_LEVEL} и время`;
     }
   }
   // Пока летел ответ, экран могли переключить или обновить ещё раз: устаревший ответ не рисуем.
   if (seq !== renderSeq) return;
+  // Признак открытого экрана для проверок в браузере.
   root.dataset.tab = tab;
   root.innerHTML = html(player, tab, extra);
   bind(root, tab);
 }
 
-function firstFreeSlot(player: PlayerState): number {
-  for (let slot = 0; slot < slotCount(player); slot++) {
-    if (!player.enhancers.some((e) => e.slot === slot)) return slot;
-  }
-  return 0;
-}
-
 function bind(root: HTMLElement, tab: TabId): void {
   const player = store.player!;
-  const rerender = () => void renderScreen(tab, root);
-  const act = (path: string, body: unknown) => void store.run(path, body).then(rerender).catch(() => {});
+  const rerender = () => renderScreen(tab, root).catch((error: unknown) => showToast(errorText(error)));
+  const act = (path: string, body: unknown, done?: (data: any) => void) =>
+    void store
+      .run(path, body)
+      .then((data) => {
+        done?.(data);
+        return rerender();
+      })
+      .catch((error: unknown) => {
+        showToast(errorText(error));
+        // Вернуть экран к состоянию сервера: например, тумблер авто-тапа после отказа.
+        return rerender();
+      });
 
   root.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((b) =>
     b.addEventListener('click', () => act('/api/upgrade', { structure: b.dataset.upgrade }))
@@ -224,12 +274,17 @@ function bind(root: HTMLElement, tab: TabId): void {
     const color = (root.querySelector('#process-color') as HTMLSelectElement).value as OreColor;
     act('/api/process', { level, color });
   });
-  root.querySelector('[data-action="send"]')?.addEventListener('click', () => act('/api/teleport/send', { amount: 1_000_000 }));
+  root.querySelector('[data-action="send"]')?.addEventListener('click', () =>
+    act('/api/teleport/send', { amount: 1_000_000 }, (data: { sent: number }) => showToast(`Отправлено руды: ${data.sent}`))
+  );
   root.querySelector<HTMLInputElement>('[data-action="autotap"]')?.addEventListener('change', (event) =>
     act('/api/autotap', { on: (event.target as HTMLInputElement).checked })
   );
   root.querySelectorAll<HTMLButtonElement>('[data-equip]').forEach((b) =>
-    b.addEventListener('click', () => act('/api/equip', { id: b.dataset.equip, slot: firstFreeSlot(player) }))
+    b.addEventListener('click', () => {
+      const slot = firstFreeSlot(player);
+      if (slot !== null) act('/api/equip', { id: b.dataset.equip, slot });
+    })
   );
   root.querySelectorAll<HTMLButtonElement>('[data-unequip]').forEach((b) =>
     b.addEventListener('click', () => act('/api/unequip', { id: b.dataset.unequip }))

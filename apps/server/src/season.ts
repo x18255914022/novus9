@@ -1,4 +1,4 @@
-import { FACTIONS, PLACE_MULTIPLIER, SEASON_DRILL5_TARGET, SEASON_MAX_DAYS, type FactionId } from '@novus/shared';
+import { FACTIONS, MAX_DRILL_LEVEL, PLACE_MULTIPLIER, SEASON_DRILL5_TARGET, SEASON_MAX_DAYS, type FactionId } from '@novus/shared';
 import { nextChipWarAt } from './chipwar';
 import type { Db } from './db';
 import { read } from './factions';
@@ -60,8 +60,8 @@ export function runChipWar(db: Db, now: number): { ran: boolean; ranking: RankRo
     db.prepare('UPDATE factions SET season_score = season_score + pot, score_reached_at = ? WHERE pot > 0').run(now);
     db.prepare('UPDATE factions SET pot = 0').run();
     db.prepare(
-      'UPDATE factions SET drill5_count = (SELECT COUNT(*) FROM players WHERE faction = factions.id AND drill = 5)'
-    ).run();
+      'UPDATE factions SET drill5_count = (SELECT COUNT(*) FROM players WHERE faction = factions.id AND drill = ?)'
+    ).run(MAX_DRILL_LEVEL);
     db.prepare('INSERT INTO chipwars (ran_at) VALUES (?)').run(now);
   })();
   checkFinal(db, now);

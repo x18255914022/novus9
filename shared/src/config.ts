@@ -92,6 +92,8 @@ export const PROCESS_RARE_LEVEL = 2;
 export const CHIPWAR_HOUR_UTC = 17;
 export const CHIPWAR_MINUTE_UTC = 0;
 export const DEPOSIT_WINDOW_MS = 3 * 3600 * 1000;
+/** Максимальный уровень бура: его достижение считается в сезонном пороге. */
+export const MAX_DRILL_LEVEL = 5;
 export const SEASON_DRILL5_TARGET = 500;
 export const SEASON_MAX_DAYS = 60;
 export const PLACE_MULTIPLIER = [1.5, 1.2, 1.0];
