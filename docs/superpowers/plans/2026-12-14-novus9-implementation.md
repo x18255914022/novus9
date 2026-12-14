@@ -3199,7 +3199,8 @@ import { checkFinal, ranking, readSeason, runChipWar, start as startSeason } fro
     }
     const units = after.deposited - before.deposited;
     addToPot(ctx.db, after.faction, units);
-    const tracked = settle(after, now, ctx.rng);
+    // Сдача тоже продвигает принятые приказы: прирост считается от состояния до отправки.
+    const tracked = syncPendingDrill(trackProgress(before, after));
     save(ctx.db, tracked);
     const pot = readFactions(ctx.db).find((f) => f.id === tracked.faction)?.pot ?? 0;
     ctx.hub.broadcast({ type: 'faction', faction: tracked.faction, pot });
@@ -3220,6 +3221,10 @@ import { checkFinal, ranking, readSeason, runChipWar, start as startSeason } fro
   });
 
   app.get('/api/desant', (req, res) => {
+    if (!ctx.config.desantSecret) {
+      res.status(503).json({ error: 'desant secret not configured' });
+      return;
+    }
     const state = load(ctx.db, (req as any).playerId);
     const rank = ranking(ctx.db).find((r) => r.faction === state.faction)!;
     res.json({
