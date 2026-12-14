@@ -1,0 +1,63 @@
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { authenticate, verifyTelegram, verifyVk } from '../src/auth';
+import type { ServerConfig } from '../src/config';
+import { openDb } from '../src/db';
+
+const config: ServerConfig = { tgBotToken: 'bot-token', vkAppSecret: 'vk-secret', desantSecret: 'desant', secondGameUrl: '', allowDevAuth: true };
+
+function telegramInitData(botToken: string, user: object, authDate = 1700000000): string {
+  const fields = new URLSearchParams({ auth_date: String(authDate), query_id: 'q1', user: JSON.stringify(user) });
+  const dataCheck = [...fields.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const hash = createHmac('sha256', secret).update(dataCheck).digest('hex');
+  fields.set('hash', hash);
+  return fields.toString();
+}
+
+describe('telegram', () => {
+  it('принимает корректную подпись', () => {
+    const initData = telegramInitData(config.tgBotToken, { id: 42, first_name: 'Иван', last_name: 'Петров' });
+    expect(verifyTelegram(initData, config.tgBotToken)).toEqual({ id: '42', name: 'Иван Петров' });
+  });
+
+  it('отклоняет чужую подпись', () => {
+    const initData = telegramInitData('other-token', { id: 42, first_name: 'Иван' });
+    expect(verifyTelegram(initData, config.tgBotToken)).toBeNull();
+  });
+});
+
+describe('vk', () => {
+  it('принимает корректную подпись', () => {
+    const params = new URLSearchParams({ vk_app_id: '51800000', vk_is_app_user: '1', vk_language: 'ru', vk_user_id: '777', vk_ts: '1700000000' });
+    const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    const sign = createHmac('sha256', config.vkAppSecret).update(query).digest('base64url');
+    params.set('sign', sign);
+    expect(verifyVk(params, config.vkAppSecret)).toEqual({ id: '777', name: 'Игрок 777' });
+  });
+
+  it('отклоняет подпись с чужим секретом', () => {
+    const params = new URLSearchParams({ vk_app_id: '1', vk_user_id: '5' });
+    params.set('sign', createHmac('sha256', 'wrong').update('vk_app_id=1&vk_user_id=5').digest('base64url'));
+    expect(verifyVk(params, config.vkAppSecret)).toBeNull();
+  });
+});
+
+describe('вход', () => {
+  it('создаёт игрока при первом входе и выдаёт токен', () => {
+    const db = openDb(':memory:');
+    const first = authenticate(db, config, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'crystal' }, 0);
+    expect(first.isNew).toBe(true);
+    expect(first.state.faction).toBe('crystal');
+    const second = authenticate(db, config, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'vortex' }, 0);
+    expect(second.isNew).toBe(false);
+    expect(second.state.id).toBe(first.state.id);
+    expect(second.state.faction).toBe('crystal');
+  });
+
+  it('без ALLOW_DEV_AUTH вход разработчика отклоняется', () => {
+    const db = openDb(':memory:');
+    const locked: ServerConfig = { ...config, allowDevAuth: false };
+    expect(() => authenticate(db, locked, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'crystal' }, 0)).toThrow('unauthorized');
+  });
+});

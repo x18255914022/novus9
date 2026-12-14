@@ -1,0 +1,86 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { FactionId, PlayerState } from '@novus/shared';
+import type { ServerConfig } from './config';
+import type { Db } from './db';
+import { createPlayer, createSession, findPlayerId, load, newId } from './repo';
+
+export interface AuthPayload {
+  platform: 'tg' | 'vk' | 'dev';
+  initData?: string;
+  vkParams?: string;
+  devUid?: string;
+  name?: string;
+  faction?: FactionId;
+}
+
+export interface Identity {
+  id: string;
+  name: string;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function verifyTelegram(initData: string, botToken: string): Identity | null {
+  if (!botToken) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash');
+  if (!hash) return null;
+  params.delete('hash');
+  const dataCheck = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const expected = createHmac('sha256', secret).update(dataCheck).digest('hex');
+  if (!safeEqual(hash, expected)) return null;
+  const user = params.get('user');
+  if (!user) return null;
+  const parsed = JSON.parse(user) as { id: number | string; first_name?: string; last_name?: string };
+  const name = [parsed.first_name, parsed.last_name].filter(Boolean).join(' ').trim();
+  return { id: String(parsed.id), name: name || `Игрок ${parsed.id}` };
+}
+
+export function verifyVk(params: URLSearchParams, secret: string): Identity | null {
+  if (!secret) return null;
+  const sign = params.get('sign');
+  const userId = params.get('vk_user_id');
+  if (!sign || !userId) return null;
+  const query = [...params.entries()]
+    .filter(([key]) => key !== 'sign')
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join('&');
+  const expected = createHmac('sha256', secret).update(query).digest('base64url');
+  if (!safeEqual(sign, expected)) return null;
+  return { id: userId, name: `Игрок ${userId}` };
+}
+
+export function authenticate(
+  db: Db,
+  config: ServerConfig,
+  payload: AuthPayload,
+  now: number
+): { token: string; state: PlayerState; isNew: boolean } {
+  let identity: Identity | null = null;
+  if (payload.platform === 'tg') identity = payload.initData ? verifyTelegram(payload.initData, config.tgBotToken) : null;
+  else if (payload.platform === 'vk') identity = payload.vkParams ? verifyVk(new URLSearchParams(payload.vkParams), config.vkAppSecret) : null;
+  else if (payload.platform === 'dev' && config.allowDevAuth && payload.devUid) {
+    identity = { id: payload.devUid, name: payload.name?.trim() || 'Старатель' };
+  }
+  if (!identity) throw new Error('unauthorized');
+
+  const platform = payload.platform;
+  let playerId = findPlayerId(db, platform, identity.id);
+  let isNew = false;
+  if (!playerId) {
+    const faction = payload.faction;
+    if (!faction) throw new Error('faction required');
+    playerId = newId();
+    createPlayer(db, playerId, platform, identity.id, identity.name, faction, now);
+    isNew = true;
+  }
+  const token = randomBytes(32).toString('hex');
+  createSession(db, token, playerId, now);
+  return { token, state: load(db, playerId), isNew };
+}
