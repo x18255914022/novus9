@@ -3556,7 +3556,6 @@ export function detect(): Platform {
 
 ```ts
 // apps/client/src/api.ts
-// apps/client/src/api.ts
 let token = '';
 
 export function setToken(value: string): void {
@@ -3583,7 +3582,6 @@ export async function request<T>(method: 'GET' | 'POST', path: string, body?: un
 ```
 
 ```ts
-// apps/client/src/store.ts
 // apps/client/src/store.ts
 import { OFFLINE_TAP_BACKLOG, TAP_RATE_LIMIT, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
 import { ApiError, request } from './api';
@@ -3926,6 +3924,13 @@ export function formatTime(ms: number): string {
 }
 
 export const COLOR_NAMES = { red: 'красная', blue: 'синяя', green: 'зелёная', black: 'чёрная', rare: 'редкая' } as const;
+
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
+
+/** Значок уровня: рамка с цветом уровня и римская цифра. */
+export function levelBadge(level: number): string {
+  return `<span class="lvl lvl-${level}">${ROMAN[level] ?? String(level)}</span>`;
+}
 ```
 
 ```ts
@@ -4030,7 +4035,7 @@ export class MineScene extends Phaser.Scene {
 ```ts
 import { ORE_LEVELS, energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
 import { store } from '../store';
-import { COLOR_NAMES, formatNumber, formatTime } from './format';
+import { COLOR_NAMES, formatNumber, formatTime, levelBadge } from './format';
 
 let nextChipWarAt = Date.now() + 3600_000;
 
@@ -4051,7 +4056,7 @@ export function renderHud(root: HTMLElement): void {
         <div class="chip">Хранилище <b>${formatNumber(storageUsed(player))}</b>/${formatNumber(storageCapacity(player))}</div>
       </div>
       <div class="hud-quota">
-        <div class="quota-title">Руда +${level} · бур ${player.drill}</div>
+        <div class="quota-title">Руда ${levelBadge(level)} · бур ${player.drill}</div>
         ${quotaProgress(player, level)
           .map(
             (p) =>
@@ -4197,12 +4202,27 @@ void boot();
 .bar > i { display: block; height: 100%; background: var(--accent); }
 .warn { margin-top: 6px; color: var(--rare); font-size: 12px; }
 .drill-ready { margin-top: 8px; width: 100%; padding: 8px; background: var(--accent); color: #06121f; border: 0; border-radius: 6px; font-weight: 700; }
+
+/* Цвета уровней: рамка карточки и значка уровня. Палитра не повторяет цвета руды. */
+:root {
+  --lvl-1: #8b97b8;
+  --lvl-2: #5ce1ff;
+  --lvl-3: #b47cff;
+  --lvl-4: #ff9f43;
+  --lvl-5: #f4f8ff;
+}
+.lvl { display: inline-block; min-width: 24px; padding: 1px 5px; border: 2px solid var(--lvl-1); border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 1.3; text-align: center; color: var(--text); vertical-align: middle; }
+.lvl-1 { border-color: var(--lvl-1); }
+.lvl-2 { border-color: var(--lvl-2); }
+.lvl-3 { border-color: var(--lvl-3); }
+.lvl-4 { border-color: var(--lvl-4); }
+.lvl-5 { border-color: var(--lvl-5); }
 ```
 
-- [ ] **Step 6: Проверить типы и сборку**
+- [ ] **Step 6: Проверить типы, тесты и сборку**
 
-Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
-Expected: без ошибок.
+Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm test && npm run build`
+Expected: без ошибок, тесты зелёные.
 
 - [ ] **Step 7: Коммит**
 
@@ -4226,7 +4246,7 @@ git commit -m "feat: mine scene with veins, tap handling and quota hud"
 - [ ] **Step 1: Написать `apps/client/src/ui/tabs.ts`**
 
 ```ts
-import { FACTION_NAMES, STRUCTURES, WEAPONS, type PlayerState } from '@novus/shared';
+import { FACTION_NAMES, STRUCTURES, WEAPONS, type CommandKind, type EnhancerType, type PlayerState } from '@novus/shared';
 
 export const TABS = [
   { id: 'mine', label: 'Шахта' },
@@ -4246,6 +4266,9 @@ export const STRUCTURE_HINT = {
   teleport: 'Объём передачи и цена энергии'
 } as const;
 
+export const ENHANCER_NAMES: Record<EnhancerType, string> = { might: 'Мощь', precision: 'Точность', flow: 'Поток', resonance: 'Резонанс' };
+export const COMMAND_KIND_NAMES: Record<CommandKind, string> = { mine: 'Добыть', mineRare: 'Добыть редкую', process: 'Переработать', deposit: 'Сдать в котёл' };
+
 export function factionName(player: PlayerState): string {
   return FACTION_NAMES[player.faction];
 }
@@ -4264,6 +4287,7 @@ export function structureList(player: PlayerState) {
 ```ts
 import {
   ALL_COLORS,
+  COMMAND_ENERGY_COST,
   COMM_SLOTS,
   ORE_LEVELS,
   REACTOR_CAPACITY,
@@ -4280,8 +4304,8 @@ import {
 } from '@novus/shared';
 import { request } from '../api';
 import { store } from '../store';
-import { COLOR_NAMES, formatTime } from './format';
-import { factionName, factionWeapons, structureList, type TabId } from './tabs';
+import { COLOR_NAMES, formatTime, levelBadge } from './format';
+import { COMMAND_KIND_NAMES, ENHANCER_NAMES, factionName, factionWeapons, structureList, type TabId } from './tabs';
 
 function structureEffect(player: PlayerState, id: StructureId, level: number): string {
   if (id === 'storage') return `вместимость ${STORAGE_CAPACITY[level]}`;
@@ -4324,12 +4348,12 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       <h3>Слоты (${slotCount(player)})</h3>
       ${Array.from({ length: slotCount(player) }, (_, slot) => {
         const equipped = player.enhancers.find((e) => e.slot === slot);
-        return `<div class="card">Слот ${slot + 1}: ${equipped ? `${equipped.type} ур. ${equipped.level} <button data-unequip="${equipped.id}">Снять</button>` : 'пусто'}</div>`;
+        return `<div class="card${equipped ? ` item lvl-${equipped.level}` : ''}">Слот ${slot + 1}: ${equipped ? `${ENHANCER_NAMES[equipped.type]} ${levelBadge(equipped.level)} <button data-unequip="${equipped.id}">Снять</button>` : 'пусто'}</div>`;
       }).join('')}
       <h3>Усилители</h3>
       ${player.enhancers
         .filter((e) => e.slot === null)
-        .map((e) => `<div class="card">${e.type} ур. ${e.level}
+        .map((e) => `<div class="card item lvl-${e.level}">${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
           <button data-equip="${e.id}">Надеть</button>
           <button data-merge="${e.id}">Слить</button></div>`)
         .join('') || '<div class="dim">Нет свободных усилителей</div>'}`;
@@ -4342,11 +4366,11 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
       ${player.commands
         .map((c) => {
           const action = !c.accepted
-            ? `<button data-accept="${c.id}">Принять (20 энергии)</button>`
+            ? `<button data-accept="${c.id}">Принять (${COMMAND_ENERGY_COST} энергии)</button>`
             : c.progress >= c.target
               ? `<button data-claim="${c.id}">Забрать</button>`
               : '<span class="dim">выполняется</span>';
-          return `<div class="card"><b>${c.kind}</b> ${c.color ? COLOR_NAMES[c.color] : ''} ${c.oreLevel ? '+' + c.oreLevel : ''}
+          return `<div class="card"><b>${COMMAND_KIND_NAMES[c.kind]}</b> ${c.color ? COLOR_NAMES[c.color] : ''} ${c.oreLevel ? levelBadge(c.oreLevel) : ''}
             <div class="dim">${c.progress}/${c.target} · награда ${c.rewardContribution} вклада, ${c.rewardEnergy} энергии</div>
             ${action}</div>`;
         })
@@ -4506,6 +4530,12 @@ export function mountScreens(root: HTMLElement): void {
 .panel h2 { margin: 0 0 10px; font-size: 18px; }
 .panel h3 { margin: 14px 0 6px; font-size: 14px; color: var(--accent); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 8px; font-size: 13px; }
+.card.item { border-width: 2px; }
+.card.item.lvl-1 { border-color: var(--lvl-1); }
+.card.item.lvl-2 { border-color: var(--lvl-2); }
+.card.item.lvl-3 { border-color: var(--lvl-3); }
+.card.item.lvl-4 { border-color: var(--lvl-4); }
+.card.item.lvl-5 { border-color: var(--lvl-5); }
 .card button { margin-top: 6px; margin-right: 6px; padding: 6px 10px; background: var(--line); color: var(--text); border: 0; border-radius: 6px; font-family: inherit; }
 .card button:disabled { opacity: 0.4; }
 .card select { background: #0b0f1a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin-right: 6px; }
@@ -4516,10 +4546,10 @@ textarea { width: 100%; height: 90px; background: #0b0f1a; color: var(--dim); bo
 .onboarding button { padding: 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; }
 ```
 
-- [ ] **Step 5: Проверить типы и сборку**
+- [ ] **Step 5: Проверить типы, тесты и сборку**
 
-Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
-Expected: без ошибок.
+Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm test && npm run build`
+Expected: без ошибок, тесты зелёные.
 
 - [ ] **Step 6: Коммит**
 
