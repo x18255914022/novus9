@@ -22,7 +22,7 @@
 - Сборка клиента — один `index.html` с относительными путями, без внешних CDN и шрифтов.
 - Экран вертикальный 9:16, вёрстка от 360×640 до 430×932.
 - Секреты (токен бота, секрет приложения VK, ключ подписи жетона) — только из переменных окружения, в репозиторий не попадают.
-- После каждой задачи — коммит. Сообщения коммитов на английском, в формате `feat:` / `test:` / `chore:`.
+- После каждой задачи — коммит. Сообщения коммитов на английском, в формате `feat:` / `fix:` / `test:` / `chore:` / `docs:`.
 
 ---
 
@@ -736,7 +736,7 @@ import {
   upgradeCost,
   upgradeStructure
 } from '../src/sim/base';
-import { createPlayerState, oreKey, storageCapacity } from '../src/sim/mining';
+import { createPlayerState, oreKey, storageCapacity, storageUsed } from '../src/sim/mining';
 import type { PlayerState } from '../src/types';
 
 function player(now = 0): PlayerState {
@@ -750,6 +750,11 @@ describe('энергия', () => {
     expect(energyCapacity(state)).toBe(100);
     const capped = accrueEnergy(state, 1_000_000);
     expect(capped.energy).toBe(100);
+  });
+
+  it('энергия выше ёмкости не сгорает', () => {
+    const state = accrueEnergy({ ...player(0), energy: 350 }, 10_000);
+    expect(state.energy).toBe(350);
   });
 });
 
@@ -829,7 +834,8 @@ describe('авто-тап', () => {
     const state = { ...player(0), energy: 100, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
     const result = applyAutoTaps(state, 10_000, mulberry32(1));
     expect(result.taps).toBe(20);
-    expect(result.state.energy).toBe(80);
+    // За 10 с установка выработала 10 энергии, авто-тап потратил 20: 100 + 10 − 20 = 90.
+    expect(result.state.energy).toBe(90);
     // Базовая руда — ровно одна единица за тап; редкая руда падает сверху отдельным ключом `L:rare`.
     const base = Object.entries(result.state.stock)
       .filter(([key]) => !key.endsWith(':rare'))
@@ -841,6 +847,26 @@ describe('авто-тап', () => {
     const state = { ...player(0), energy: 100, stock: { [oreKey(1, 'red')]: 495 }, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
     const result = applyAutoTaps(state, 10_000, mulberry32(1));
     expect(result.taps).toBeLessThanOrEqual(5);
+  });
+
+  it('быстрее выработки — ограничено энергией', () => {
+    const state = { ...player(0), energy: 0, enhancers: [{ id: 'e1', type: 'flow' as const, level: 5, slot: 0 }] };
+    const result = applyAutoTaps(state, 10_000, mulberry32(1));
+    expect(result.taps).toBe(10);
+  });
+
+  it('офлайн: до 2 часов, дальше потолок', () => {
+    const state = {
+      ...player(0),
+      structures: { storage: 5, reactor: 1, comm: 1, teleport: 1 },
+      enhancers: [{ id: 'e1', type: 'flow' as const, level: 1, slot: 0 }]
+    };
+    const twoHours = applyAutoTaps(state, 2 * 3600 * 1000, mulberry32(1));
+    const threeHours = applyAutoTaps(state, 3 * 3600 * 1000, mulberry32(1));
+    expect(twoHours.taps).toBe(7200);
+    expect(threeHours.taps).toBe(7200);
+    expect(twoHours.state.energy).toBe(0);
+    expect(storageUsed(twoHours.state)).toBeLessThanOrEqual(storageCapacity(twoHours.state));
   });
 });
 ```
@@ -872,7 +898,7 @@ import type { Rng } from '../rng';
 import type { BaseColor, OreLevel, PlayerState, StructureId } from '../types';
 import { applyTap, autoTapRate, oreKey, rollTap, storageCapacity, storageUsed } from './mining';
 
-const MAX_STRUCTURE_LEVEL = ORE_LEVELS.length;
+const MAX_STRUCTURE_LEVEL = STRUCTURE_COST.length - 1;
 
 export function energyCapacity(state: PlayerState): number {
   return REACTOR_CAPACITY[state.structures.reactor];
@@ -887,15 +913,14 @@ export function accrueEnergy(state: PlayerState, now: number): PlayerState {
 }
 
 function deduct(state: PlayerState, amount: number): PlayerState | null {
-  if (state.energy < amount) return null;
+  if (!(state.energy >= amount)) return null;
   return { ...state, energy: state.energy - amount };
 }
 
 export function upgradeCost(state: PlayerState, id: StructureId): { level: OreLevel; color: BaseColor; amount: number } | null {
   const current = state.structures[id];
   if (current >= MAX_STRUCTURE_LEVEL) return null;
-  const target = current + 1;
-  return { level: (target - 1) as OreLevel, color: STRUCTURE_COLOR[id], amount: STRUCTURE_COST[current] };
+  return { level: current as OreLevel, color: STRUCTURE_COLOR[id], amount: STRUCTURE_COST[current] };
 }
 
 export function upgradeStructure(state: PlayerState, id: StructureId): PlayerState | null {
@@ -933,6 +958,7 @@ function takeFromStock(stock: Record<string, number>, units: number): Record<str
 }
 
 export function sendOre(state: PlayerState, amount: number, now: number): PlayerState | null {
+  if (!Number.isFinite(amount)) return null;
   const settled = accrueEnergy(state, now);
   const units = Math.min(Math.floor(amount), TELEPORT_MAX_SEND[settled.structures.teleport], storageUsed(settled));
   if (units <= 0) return null;
@@ -959,14 +985,18 @@ export function setAutoTap(state: PlayerState, on: boolean): PlayerState {
   return { ...state, autoTap: on };
 }
 
-/** Авто-тапы за прошедшее время: ограничены энергией, ёмкостью хранилища и офлайн-потолком. */
+/**
+ * Авто-тапы за прошедшее время. Офлайн они идут на энергии, выработанной за этот интервал,
+ * поэтому ёмкость аккумулятора их не ограничивает: пределы — хранилище, энергия и офлайн-потолок.
+ */
 export function applyAutoTaps(state: PlayerState, now: number, rng: Rng): { state: PlayerState; taps: number } {
-  let next = accrueEnergy(state, now);
-  const rate = next.autoTap ? autoTapRate(next) : 0;
-  const elapsed = Math.min(Math.max(0, now - next.autoTapAt), OFFLINE_AUTOTAP_CAP_MS);
+  const elapsed = Math.min(Math.max(0, now - state.autoTapAt), OFFLINE_AUTOTAP_CAP_MS);
+  const rate = state.autoTap ? autoTapRate(state) : 0;
   const wanted = Math.floor((elapsed / 1000) * rate);
-  const affordable = Math.floor(next.energy / AUTOTAP_ENERGY);
-  const limit = Math.min(wanted, affordable);
+  const generated = (elapsed / 1000) * REACTOR_GEN[state.structures.reactor];
+  const available = state.energy + generated;
+  const limit = Math.min(wanted, Math.floor(available / AUTOTAP_ENERGY));
+  let next: PlayerState = { ...state, energy: available, energyAt: now };
   let taps = 0;
   for (let i = 0; i < limit; i++) {
     if (storageUsed(next) >= storageCapacity(next)) break;
@@ -975,7 +1005,7 @@ export function applyAutoTaps(state: PlayerState, now: number, rng: Rng): { stat
     next = applyTap(paid, rollTap(paid, rng));
     taps++;
   }
-  return { state: { ...next, autoTapAt: now }, taps };
+  return { state: { ...next, energy: Math.min(energyCapacity(next), next.energy), autoTapAt: now }, taps };
 }
 ```
 
