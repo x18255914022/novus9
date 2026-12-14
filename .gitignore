@@ -2,3 +2,6 @@ node_modules/
 dist/
 *.sqlite
 .DS_Store
+.home/
+.plugin-cache/
+.skills/
