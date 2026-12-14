@@ -22,7 +22,7 @@ export class MineScene extends Phaser.Scene {
   }
 
   preload(): void {
-    for (const [key, url] of Object.entries(ASSETS)) this.load.image(key, url);
+    if (ASSETS.asteroid) this.load.image('asteroid', ASSETS.asteroid);
   }
 
   create(): void {

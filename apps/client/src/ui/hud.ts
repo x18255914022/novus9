@@ -1,7 +1,9 @@
 import { ORE_LEVELS, energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
+import { icon } from '../assets';
 import { store } from '../store';
-import { COLOR_NAMES, formatNumber, formatTime, levelBadge } from './format';
+import { COLOR_NAMES, errorText, formatNumber, formatTime, levelBadge } from './format';
 import { publishFreeArea } from './layout';
+import { showToast } from './toast';
 
 let nextChipWarAt = Date.now() + 3600_000;
 
@@ -26,7 +28,7 @@ export function renderHud(root: HTMLElement): void {
         ${quotaProgress(player, level)
           .map(
             (p) =>
-              `<div class="quota-row"><span>${COLOR_NAMES[p.color]}</span><i class="bar"><i style="width:${(p.have / p.need) * 100}%"></i></i><b>${p.have}/${p.need}</b></div>`
+              `<div class="quota-row"><span>${icon('ore-' + p.color, 12)}${COLOR_NAMES[p.color]}</span><i class="bar"><i style="width:${(p.have / p.need) * 100}%"></i></i><b>${p.have}/${p.need}</b></div>`
           )
           .join('')}
         ${player.pendingDrill > player.drill ? '<button class="drill-ready" data-action="receive">Принять бур через телепорт</button>' : ''}
@@ -34,7 +36,7 @@ export function renderHud(root: HTMLElement): void {
       </div>
     </div>`;
   root.querySelector('[data-action="receive"]')?.addEventListener('click', () => {
-    void store.run('/api/teleport/receive-drill', {}).catch(() => {});
+    void store.run('/api/teleport/receive-drill', {}).catch((error: unknown) => showToast(errorText(error)));
   });
   root.querySelector('[data-action="desant"]')?.addEventListener('click', () => {
     document.dispatchEvent(new CustomEvent('novus:open', { detail: 'desant' }));

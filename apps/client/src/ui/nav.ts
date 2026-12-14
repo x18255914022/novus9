@@ -1,4 +1,6 @@
+import { ASSETS } from '../assets';
 import { LIVE_EVENT } from '../live';
+import { store } from '../store';
 import { errorText } from './format';
 import { renderScreen } from './screens';
 import { TABS, type TabId } from './tabs';
@@ -20,6 +22,9 @@ export function mountScreens(root: HTMLElement): void {
     nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
       button.classList.toggle('active', button.dataset.tab === active);
     });
+    // Фон фракции есть только у «Базы»: у остальных экранов остаётся ровный цвет панели.
+    const baseBg = tab === 'base' ? ASSETS[`base-${store.player?.faction ?? ''}`] : undefined;
+    panel.style.backgroundImage = baseBg ? `url(${baseBg})` : '';
     if (tab === 'mine') {
       panel.classList.remove('open');
       return;

@@ -1,0 +1,11 @@
+{
+  "requests": [
+    {
+      "prompt": "A single rocky asteroid with glowing mineral veins, top-down view, centered, crisp pixel art, dark space sci-fi, limited palette, transparent background, no text",
+      "aspect_ratio": "1:1",
+      "area": "2K",
+      "output_format": "png",
+      "output_file": "asteroid.png"
+    }
+  ]
+}

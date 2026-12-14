@@ -1,0 +1,11 @@
+{
+  "requests": [
+    {
+      "prompt": "A horizontal strip of 3 separate sci-fi weapon icons in a row: blade, rifle, heavy cannon; equal spacing, each icon centered inside its own equal-width third of the canvas with clear gaps and clear margins at both ends; red industrial style; crisp pixel art, transparent background, no text",
+      "aspect_ratio": "3:1",
+      "area": "2K",
+      "output_format": "png",
+      "output_file": "weapons-crystal.png"
+    }
+  ]
+}

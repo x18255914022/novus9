@@ -26,6 +26,7 @@ import {
   type StructureId
 } from '@novus/shared';
 import { request } from '../api';
+import { icon } from '../assets';
 import { store } from '../store';
 import { COLOR_NAMES, errorText, escapeHtml, formatNumber, formatTime, levelBadge } from './format';
 import { COMMAND_KIND_NAMES, ENHANCER_NAMES, factionName, factionWeapons, structureList, type TabId } from './tabs';
@@ -95,7 +96,7 @@ export function html(player: PlayerState, tab: TabId, extra: ScreenData): string
         .map((s) => {
           const cost = upgradeCost(player, s.id);
           const costText = cost ? `${cost.amount} ${COLOR_NAMES[cost.color]} +${cost.level}` : 'максимум';
-          return `<div class="card"><b>${s.name}</b> · ур. ${s.level}
+          return `<div class="card"><b>${icon('structure-' + s.id, 20)}${s.name}</b> · ур. ${s.level}
             <div class="dim">${s.hint}: ${structureEffect(s.id, s.level)}</div>
             <button data-upgrade="${s.id}" ${canUpgrade(player, s.id) ? '' : 'disabled'}>Улучшить: ${costText}</button></div>`;
         })
@@ -117,12 +118,12 @@ export function html(player: PlayerState, tab: TabId, extra: ScreenData): string
   if (tab === 'drill') {
     const freeSlot = firstFreeSlot(player);
     return `
-      <h2>Бур ${player.drill}</h2>
+      <h2>${icon('drill-' + Math.max(1, player.drill), 20)}Бур ${player.drill}</h2>
       <div class="card"><label><input type="checkbox" data-action="autotap" ${player.autoTap ? 'checked' : ''}/> Авто-тап</label></div>
       <h3>Слоты (${slotCount(player)})</h3>
       ${Array.from({ length: slotCount(player) }, (_, slot) => {
         const equipped = player.enhancers.find((e) => e.slot === slot);
-        return `<div class="card${equipped ? ` item lvl-${equipped.level}` : ''}">Слот ${slot + 1}: ${equipped ? `${ENHANCER_NAMES[equipped.type]} ${levelBadge(equipped.level)} <button data-unequip="${equipped.id}">Снять</button>` : 'пусто'}</div>`;
+        return `<div class="card${equipped ? ` item lvl-${equipped.level}` : ''}">Слот ${slot + 1}: ${equipped ? `${icon('enhancer-' + equipped.type)}${ENHANCER_NAMES[equipped.type]} ${levelBadge(equipped.level)} <button data-unequip="${equipped.id}">Снять</button>` : 'пусто'}</div>`;
       }).join('')}
       <h3>Усилители</h3>
       ${player.enhancers
@@ -130,7 +131,7 @@ export function html(player: PlayerState, tab: TabId, extra: ScreenData): string
         .map((e) => {
           const partner = player.enhancers.some((o) => o.id !== e.id && o.slot === null && o.type === e.type && o.level === e.level);
           const canMerge = partner && e.level < MAX_ENHANCER_LEVEL;
-          return `<div class="card item lvl-${e.level}">${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
+          return `<div class="card item lvl-${e.level}">${icon('enhancer-' + e.type)}${ENHANCER_NAMES[e.type]} ${levelBadge(e.level)}
           <button data-equip="${e.id}" ${freeSlot === null ? 'disabled' : ''}>Надеть</button>
           <button data-merge="${e.id}" ${canMerge ? '' : 'disabled'}>Слить</button></div>`;
         })
@@ -173,7 +174,7 @@ export function html(player: PlayerState, tab: TabId, extra: ScreenData): string
       <h3>Оружие</h3>
       ${factionWeapons(player)
         .map(
-          (w) => `<div class="card"><b>${w.name}</b> · ${w.cost} очков
+          (w) => `<div class="card"><b>${icon('weapon-' + w.id, 20)}${w.name}</b> · ${w.cost} очков
             ${player.weapons.includes(w.id) ? '<span class="dim">куплено</span>' : `<button data-buy="${w.id}" ${player.contribution >= w.cost ? '' : 'disabled'}>Купить</button>`}</div>`
         )
         .join('')}
