@@ -809,6 +809,12 @@ describe('телепорт', () => {
     expect(sendOre(state, 50, 0)).toBeNull();
   });
 
+  it('нечисловое количество не отправляется', () => {
+    const state: PlayerState = { ...player(0), stock: { [oreKey(1, 'red')]: 50 }, energy: 500, energyAt: 0 };
+    expect(sendOre(state, Number.NaN, 0)).toBeNull();
+    expect(sendOre(state, Number.POSITIVE_INFINITY, 0)).toBeNull();
+  });
+
   it('приём бура стоит 100 энергии за первый уровень', () => {
     const state: PlayerState = { ...player(0), pendingDrill: 1, energy: 150, energyAt: 0 };
     const next = receiveDrill(state, 0)!;
@@ -868,6 +874,13 @@ describe('авто-тап', () => {
     expect(twoHours.state.energy).toBe(0);
     expect(storageUsed(twoHours.state)).toBeLessThanOrEqual(storageCapacity(twoHours.state));
   });
+
+  it('энергия выше ёмкости переживает авто-тап', () => {
+    const state = { ...player(0), energy: 350, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
+    const result = applyAutoTaps(state, 10_000, mulberry32(1));
+    // 20 тапов по 1 энергии, выработка 10 за интервал, ёмкость 100: 350 − 20 = 330, накопление сверх ёмкости не добавляется.
+    expect(result.state.energy).toBe(330);
+  });
 });
 ```
 
@@ -898,7 +911,8 @@ import type { Rng } from '../rng';
 import type { BaseColor, OreLevel, PlayerState, StructureId } from '../types';
 import { applyTap, autoTapRate, oreKey, rollTap, storageCapacity, storageUsed } from './mining';
 
-const MAX_STRUCTURE_LEVEL = STRUCTURE_COST.length - 1;
+// STRUCTURE_COST[0] не используется: текущий уровень 1..4 даёт стоимость, значит максимум — длина таблицы.
+const MAX_STRUCTURE_LEVEL = STRUCTURE_COST.length;
 
 export function energyCapacity(state: PlayerState): number {
   return REACTOR_CAPACITY[state.structures.reactor];
@@ -1005,7 +1019,10 @@ export function applyAutoTaps(state: PlayerState, now: number, rng: Rng): { stat
     next = applyTap(paid, rollTap(paid, rng));
     taps++;
   }
-  return { state: { ...next, energy: Math.min(energyCapacity(next), next.energy), autoTapAt: now }, taps };
+  // Ёмкость ограничивает только накопление: уже имеющаяся энергия не сгорает, даже если она выше ёмкости.
+  const spent = taps * AUTOTAP_ENERGY;
+  const afterSpend = Math.max(0, state.energy - spent);
+  return { state: { ...next, energy: Math.max(afterSpend, Math.min(energyCapacity(next), next.energy)), autoTapAt: now }, taps };
 }
 ```
 
