@@ -5186,6 +5186,16 @@ export function icon(key: string, size = 16): string {
 
 `ui/hud.ts` — импорт `icon` из `../assets` и строка руды в панели квоты:
 
+`ui/hud.ts` — кнопка «Принять бур через телепорт» показывает причину отказа (находка ревью Task 13,
+перенесена сюда, потому что файл всё равно меняется): импорты `errorText` из `./format` и `showToast` из `./toast`,
+и обработчик:
+
+```ts
+  root.querySelector('[data-action="receive"]')?.addEventListener('click', () => {
+    void store.run('/api/teleport/receive-drill', {}).catch((error: unknown) => showToast(errorText(error)));
+  });
+```
+
 ```ts
               `<div class="quota-row"><span>${icon('ore-' + p.color, 12)}${COLOR_NAMES[p.color]}</span><i class="bar"><i style="width:${(p.have / p.need) * 100}%"></i></i><b>${p.have}/${p.need}</b></div>`
 ```
@@ -5209,6 +5219,8 @@ export function icon(key: string, size = 16): string {
 
 ```css
 .icon { image-rendering: pixelated; vertical-align: middle; margin-right: 4px; }
+/* Тост ничего не нажимает: он висит над навигацией 4 секунды и не должен перекрывать кнопки под ним. */
+.toast { pointer-events: none; }
 .quota-row { grid-template-columns: 84px 1fr 64px; }
 .panel { background-size: cover; background-position: top center; background-repeat: no-repeat; image-rendering: pixelated; }
 .panel[data-tab="base"] .card { background: rgba(20, 27, 45, 0.86); }
