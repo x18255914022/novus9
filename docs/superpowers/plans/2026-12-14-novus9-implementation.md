@@ -881,7 +881,9 @@ export function energyCapacity(state: PlayerState): number {
 export function accrueEnergy(state: PlayerState, now: number): PlayerState {
   const seconds = Math.max(0, (now - state.energyAt) / 1000);
   const gained = seconds * REACTOR_GEN[state.structures.reactor];
-  return { ...state, energy: Math.min(energyCapacity(state), state.energy + gained), energyAt: now };
+  // Ёмкость ограничивает только накопление: уже имеющаяся энергия (например, награда за приказ) не сгорает.
+  const room = Math.max(0, energyCapacity(state) - state.energy);
+  return { ...state, energy: state.energy + Math.min(gained, room), energyAt: now };
 }
 
 function deduct(state: PlayerState, amount: number): PlayerState | null {
@@ -1230,7 +1232,7 @@ git commit -m "feat: enhancers — processing, merging, drill slots"
 - Test: `shared/test/commands.test.ts`
 
 **Interfaces:**
-- Consumes: `oreKey`, `createPlayerState` из Task 2, `accrueEnergy`, `energyCapacity` из Task 3.
+- Consumes: `oreKey`, `createPlayerState` из Task 2, `accrueEnergy` из Task 3.
 - Produces:
   - `generateCommand(state, rng, now, newId): Command`
   - `acceptCommand(state, id, now): PlayerState | null`
@@ -1358,7 +1360,7 @@ import {
 } from '../config';
 import type { Rng } from '../rng';
 import type { Command, CommandKind, OreLevel, PlayerState } from '../types';
-import { accrueEnergy, energyCapacity } from './base';
+import { accrueEnergy } from './base';
 import { oreKey } from './mining';
 
 const KINDS: CommandKind[] = ['mine', 'mineRare', 'process', 'deposit'];
@@ -1436,7 +1438,8 @@ export function claimCommand(state: PlayerState, id: string): PlayerState | null
   if (!command || !command.accepted || command.progress < command.target) return null;
   return {
     ...state,
-    energy: Math.min(energyCapacity(state), state.energy + command.rewardEnergy),
+    // Награда выдаётся полностью и может превысить ёмкость энергоустановки.
+    energy: state.energy + command.rewardEnergy,
     contribution: state.contribution + command.rewardContribution,
     commands: state.commands.filter((c) => c.id !== id)
   };
