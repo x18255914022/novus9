@@ -80,7 +80,8 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS season (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       state TEXT NOT NULL,
-      started_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      started_at INTEGER,
       ended_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS chipwars (

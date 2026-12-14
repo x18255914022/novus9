@@ -12,6 +12,10 @@ export interface DesantPayload {
   weapons: string[];
   drill: number;
   enhancers: Enhancer[];
+  /** Номер сезона — время первой ЧВ сезона в миллисекундах. */
+  season: number;
+  /** true, если сезон завершён и жетон финальный. */
+  final: boolean;
   issuedAt: number;
 }
 
@@ -24,7 +28,18 @@ export interface DesantPlayer {
   enhancers: Enhancer[];
 }
 
-export function makeDesantToken(player: DesantPlayer, rank: { place: number; multiplier: number; score: number }, secret: string, now: number): string {
+export interface DesantSeason {
+  id: number;
+  final: boolean;
+}
+
+export function makeDesantToken(
+  player: DesantPlayer,
+  rank: { place: number; multiplier: number; score: number },
+  season: DesantSeason,
+  secret: string,
+  now: number
+): string {
   const payload: DesantPayload = {
     v: 1,
     player: player.id,
@@ -36,6 +51,8 @@ export function makeDesantToken(player: DesantPlayer, rank: { place: number; mul
     weapons: player.weapons,
     drill: player.drill,
     enhancers: player.enhancers,
+    season: season.id,
+    final: season.final,
     issuedAt: now
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');

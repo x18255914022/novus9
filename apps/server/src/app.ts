@@ -234,12 +234,19 @@ export function createApp(ctx: AppContext): express.Express {
       res.status(503).json({ error: 'desant secret not configured' });
       return;
     }
+    const season = readSeason(ctx.db);
+    if (season.state === 'pending' || season.startedAt === null) {
+      res.status(409).json({ error: 'season not started', nextChipWarAt: nextChipWarAt(ctx.now()) });
+      return;
+    }
     const state = load(ctx.db, (req as any).playerId);
     const rank = ranking(ctx.db).find((r) => r.faction === state.faction)!;
+    const final = season.state === 'ended';
     res.json({
-      token: makeDesantToken(state, rank, ctx.config.desantSecret, ctx.now()),
+      token: makeDesantToken(state, rank, { id: season.startedAt, final }, ctx.config.desantSecret, ctx.now()),
       place: rank.place,
       multiplier: rank.multiplier,
+      final,
       secondGameUrl: ctx.config.secondGameUrl
     });
   });
