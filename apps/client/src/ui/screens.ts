@@ -19,6 +19,7 @@ import {
   slotCount,
   storageUsed,
   upgradeCost,
+  type Enhancer,
   type FactionId,
   type OreColor,
   type OreLevel,
@@ -73,6 +74,15 @@ function structureEffect(id: StructureId, level: number): string {
   return `${TELEPORT_MAX_SEND[level]} за передачу, ${TELEPORT_ENERGY_PER_UNIT[level]} энергии за единицу`;
 }
 
+/** Выбор в селектах «Переработки»: переживает перерисовки экрана «База». */
+let processLevel: OreLevel = 1;
+let processColor: OreColor = 'red';
+
+/** Хватает ли выбранной руды на партию: только для показа кнопки, списание считает сервер. */
+function canProcessOre(player: PlayerState, level: OreLevel, color: OreColor): boolean {
+  return (player.stock[oreKey(level, color)] ?? 0) >= PROCESS_BATCH;
+}
+
 /** Хватает ли руды на улучшение: только для показа кнопки, прогресс считает сервер. */
 function canUpgrade(player: PlayerState, id: StructureId): boolean {
   const cost = upgradeCost(player, id);
@@ -103,9 +113,9 @@ export function html(player: PlayerState, tab: TabId, extra: ScreenData): string
         .join('')}
       <h3>Переработка</h3>
       <div class="card">
-        <select id="process-level">${ORE_LEVELS.map((l) => `<option value="${l}">+${l}</option>`).join('')}</select>
-        <select id="process-color">${ALL_COLORS.map((c) => `<option value="${c}">${COLOR_NAMES[c]}</option>`).join('')}</select>
-        <button data-action="process">Переработать ${PROCESS_BATCH}</button>
+        <select id="process-level">${ORE_LEVELS.map((l) => `<option value="${l}"${l === processLevel ? ' selected' : ''}>+${l}</option>`).join('')}</select>
+        <select id="process-color">${ALL_COLORS.map((c) => `<option value="${c}"${c === processColor ? ' selected' : ''}>${COLOR_NAMES[c]}</option>`).join('')}</select>
+        <button data-action="process" ${canProcessOre(player, processLevel, processColor) ? '' : 'disabled'}>Переработать ${PROCESS_BATCH}</button>
         <div class="dim">Усилителей: ${player.enhancers.length}</div>
       </div>
       <h3>Телепорт</h3>
@@ -200,8 +210,13 @@ export function html(player: PlayerState, tab: TabId, extra: ScreenData): string
           )
           .join('')}
       </div>
-      <div class="card"><div class="dim">Жетон десанта</div><textarea readonly id="desant-token">${extra.token ?? ''}</textarea></div>
-      ${extra.secondGameUrl ? `<a class="button" href="${extra.secondGameUrl}">Перейти во вторую игру</a>` : '<div class="dim">Вторая игра ещё не открыта</div>'}`;
+      <div class="card"><div class="dim">Жетон десанта</div><textarea readonly id="desant-token">${escapeHtml(extra.token ?? '')}</textarea></div>
+      ${
+        extra.secondGameUrl
+          ? `<a class="button" href="${escapeHtml(extra.secondGameUrl)}">Перейти во вторую игру</a>`
+          : `<div class="dim">Вторая игра ещё не открыта</div>
+             <div class="card">Ближайшая ЧВ через <b>${formatTime((extra.nextChipWarAt ?? 0) - Date.now())}</b></div>`
+      }`;
   }
 
   return '';
@@ -220,6 +235,11 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
   if (tab === 'base') {
     const season = await request<{ depositOpen: boolean }>('GET', '/api/season');
     extra.depositOpen = season.depositOpen;
+  }
+  if (tab === 'comm') {
+    // Приказы выдаёт сервер при каждом обращении: экран забирает их вместе со свежим состоянием.
+    const data = await request<{ player: PlayerState; commands: unknown[]; slots: number }>('GET', '/api/commands');
+    store.setPlayer(data.player);
   }
   if (tab === 'desant') {
     const season = await request<{ season: { state: string }; nextChipWarAt: number }>('GET', '/api/season');
@@ -247,7 +267,8 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
   if (seq !== renderSeq) return;
   // Признак открытого экрана для проверок в браузере.
   root.dataset.tab = tab;
-  root.innerHTML = html(player, tab, extra);
+  // Ответ /api/commands мог обновить состояние: рисуем самое свежее.
+  root.innerHTML = html(store.player ?? player, tab, extra);
   bind(root, tab);
 }
 
@@ -270,11 +291,26 @@ function bind(root: HTMLElement, tab: TabId): void {
   root.querySelectorAll<HTMLButtonElement>('[data-upgrade]').forEach((b) =>
     b.addEventListener('click', () => act('/api/upgrade', { structure: b.dataset.upgrade }))
   );
-  root.querySelector('[data-action="process"]')?.addEventListener('click', () => {
-    const level = Number((root.querySelector('#process-level') as HTMLSelectElement).value) as OreLevel;
-    const color = (root.querySelector('#process-color') as HTMLSelectElement).value as OreColor;
-    act('/api/process', { level, color });
-  });
+  const levelSelect = root.querySelector<HTMLSelectElement>('#process-level');
+  const colorSelect = root.querySelector<HTMLSelectElement>('#process-color');
+  const processButton = root.querySelector<HTMLButtonElement>('[data-action="process"]');
+  // Кнопка активна только когда выбранной руды хватает на партию: пересчёт на смену селекта.
+  const syncProcess = () => {
+    processLevel = Number(levelSelect?.value ?? processLevel) as OreLevel;
+    processColor = (colorSelect?.value ?? processColor) as OreColor;
+    if (processButton) processButton.disabled = !canProcessOre(store.player!, processLevel, processColor);
+  };
+  levelSelect?.addEventListener('change', syncProcess);
+  colorSelect?.addEventListener('change', syncProcess);
+  processButton?.addEventListener('click', () =>
+    act('/api/process', { level: processLevel, color: processColor }, (data: { enhancer: Enhancer | null }) =>
+      showToast(
+        data.enhancer
+          ? `Получен усилитель: ${ENHANCER_NAMES[data.enhancer.type]} ${data.enhancer.level} ур.`
+          : 'Переработка не дала усилителя'
+      )
+    )
+  );
   root.querySelector('[data-action="send"]')?.addEventListener('click', () =>
     act('/api/teleport/send', { amount: 1_000_000 }, (data: { sent: number }) => showToast(`Отправлено руды: ${data.sent}`))
   );

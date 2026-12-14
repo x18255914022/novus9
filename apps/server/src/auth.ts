@@ -65,7 +65,12 @@ export function verifyVk(params: URLSearchParams, secret: string, now: number): 
   if (!safeEqual(sign, expected)) return null;
   const ts = Number(params.get('vk_ts'));
   if (!Number.isFinite(ts) || now - ts * 1000 > AUTH_MAX_AGE_MS) return null;
-  return { id: userId, name: `Игрок ${userId}` };
+  // Имя приходит подписанными параметрами запуска (если приложение их запросило): к API VK не ходим.
+  const name = [params.get('vk_first_name'), params.get('vk_last_name')]
+    .map((part) => part?.trim() ?? '')
+    .filter(Boolean)
+    .join(' ');
+  return { id: userId, name: name || `Игрок ${userId}` };
 }
 
 export function authenticate(

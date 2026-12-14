@@ -1,14 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_DRILL_LEVEL, PROCESS_BATCH, TELEPORT_MAX_SEND, createPlayerState, type PlayerState } from '@novus/shared';
 
-const { requests } = vi.hoisted(() => ({ requests: [] as string[] }));
+const { requests, server } = vi.hoisted(() => ({
+  requests: [] as string[],
+  // Что «отдаёт» сервер на /api/commands: тест подменяет список приказов перед рендером.
+  server: { commands: [] as unknown[] }
+}));
 
 vi.mock('../src/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/api')>();
+  const { createPlayerState } = await import('@novus/shared');
   return {
     ...actual,
     request: vi.fn(async (_method: string, path: string) => {
       requests.push(path);
+      if (path === '/api/commands') {
+        const player = { ...createPlayerState('srv', 'Сервер', 'crystal', 0), commands: server.commands };
+        return { player, commands: server.commands, slots: 1 };
+      }
       if (path === '/api/faction') {
         return {
           factions: [
@@ -41,6 +50,7 @@ function fakeRoot(): HTMLElement {
 
 beforeEach(() => {
   requests.length = 0;
+  server.commands = [];
 });
 
 describe('экраны', () => {
@@ -102,6 +112,63 @@ describe('экраны', () => {
     expect(html(full, 'drill', {})).toContain('data-equip="e2" disabled');
     const free = player({ drill: 1, enhancers: [{ id: 'e2', type: 'flow', level: 1, slot: null }] });
     expect(html(free, 'drill', {})).not.toContain('data-equip="e2" disabled');
+  });
+
+  it('экран «Связь» забирает приказы у сервера', async () => {
+    store.setPlayer(player());
+    const root = fakeRoot();
+    await renderScreen('comm', root);
+    expect(requests).toContain('/api/commands');
+    expect(root.dataset.tab).toBe('comm');
+    expect(root.innerHTML).toContain('Приказов нет');
+  });
+
+  it('экран «Связь» рисует приказ, пришедший в ответе, даже если в сторе его не было', async () => {
+    store.setPlayer(player());
+    server.commands = [
+      {
+        id: 'srv-1',
+        kind: 'mine',
+        color: 'red',
+        oreLevel: 1,
+        target: 5,
+        progress: 0,
+        rewardContribution: 1,
+        rewardEnergy: 50,
+        expiresAt: Date.now() + 3_600_000,
+        accepted: false
+      }
+    ];
+    const root = fakeRoot();
+    await renderScreen('comm', root);
+    expect(root.innerHTML).toContain('data-accept="srv-1"');
+  });
+
+  it('«Переработать» неактивна, пока руды меньше партии', () => {
+    const few = player({ stock: { '1:red': PROCESS_BATCH - 1 } });
+    expect(html(few, 'base', { depositOpen: false })).toContain('data-action="process" disabled');
+    const enough = player({ stock: { '1:red': PROCESS_BATCH } });
+    expect(html(enough, 'base', { depositOpen: false })).not.toContain('data-action="process" disabled');
+  });
+
+  it('«Высадка» без второй игры показывает таймер до ЧВ', () => {
+    const markup = html(player(), 'desant', { seasonState: 'active', nextChipWarAt: Date.now() + 3_600_000, place: 2, multiplier: 1.2 });
+    expect(markup).toContain('Вторая игра ещё не открыта');
+    expect(markup).toContain('Ближайшая ЧВ через');
+    const withGame = html(player(), 'desant', { seasonState: 'active', nextChipWarAt: Date.now(), secondGameUrl: 'https://game.example/' });
+    expect(withGame).toContain('Перейти во вторую игру');
+    expect(withGame).not.toContain('Ближайшая ЧВ через');
+  });
+
+  it('ссылка на вторую игру и жетон экранируются', () => {
+    const markup = html(player(), 'desant', {
+      seasonState: 'active',
+      secondGameUrl: 'https://x.example/?a=1&b="2"',
+      token: '<script>alert(1)</script>'
+    });
+    expect(markup).toContain('href="https://x.example/?a=1&amp;b=&quot;2&quot;"');
+    expect(markup).not.toContain('<script>alert(1)</script>');
+    expect(markup).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 
   it('текст отказа понятен игроку', () => {

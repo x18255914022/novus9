@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { SEASON_DRILL5_TARGET, SEASON_MAX_DAYS, createPlayerState, mulberry32, oreKey } from '@novus/shared';
@@ -148,6 +149,13 @@ describe('жетон десанта', () => {
     expect(parsed.final).toBe(false);
     expect(verifyDesantToken(token, 'other')).toBeNull();
   });
+
+  it('битый JSON в теле с верной подписью — недействительный жетон, а не сбой', () => {
+    const body = Buffer.from('{ битый json', 'utf8').toString('base64url');
+    const signature = createHmac('sha256', 'secret').update(body).digest('base64url');
+    expect(verifyDesantToken(`${body}.${signature}`, 'secret')).toBeNull();
+    expect(verifyDesantToken('без-подписи', 'secret')).toBeNull();
+  });
 });
 
 describe('маршруты', () => {
@@ -159,6 +167,9 @@ describe('маршруты', () => {
     const season = await request(app).get('/api/season').set('Authorization', `Bearer ${token}`);
     expect(season.body.season.state).toBe('pending');
     expect(season.body.ranking).toEqual([]);
+    // createdAt — внутренний якорь сервера, наружу он не уходит.
+    expect(season.body.season).not.toHaveProperty('createdAt');
+    expect(season.body.season).toHaveProperty('startedAt');
     const desant = await request(app).get('/api/desant').set('Authorization', `Bearer ${token}`);
     expect(desant.status).toBe(409);
     expect(desant.body.error).toBe('season not started');

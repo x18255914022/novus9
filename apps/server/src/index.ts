@@ -37,7 +37,12 @@ const hub = createHub(server);
 ctx.hub = hub;
 startSeason(ctx.db, Date.now());
 setInterval(() => {
-  const result = runChipWar(ctx.db, Date.now());
-  if (result.ran) hub.broadcast({ type: 'chipwar', ranking: result.ranking });
+  // Ошибка тика не должна ронять сервер: следующий тик повторит попытку.
+  try {
+    const result = runChipWar(ctx.db, Date.now());
+    if (result.ran) hub.broadcast({ type: 'chipwar', ranking: result.ranking });
+  } catch (error) {
+    console.error('chip war tick failed:', error);
+  }
 }, 30_000);
 server.listen(port, () => console.log(`novus server on :${port}`));

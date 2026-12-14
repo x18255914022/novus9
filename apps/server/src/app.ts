@@ -1,18 +1,18 @@
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   ALL_COLORS,
   MAX_TAP_BATCH,
   ORE_LEVELS,
+  PROCESS_BATCH,
   STRUCTURES,
   WEAPONS,
   acceptCommand,
   applyTap,
   claimCommand,
-  commandIntervalMs,
   commandSlots,
   equipEnhancer,
-  generateCommand,
   mergeEnhancers,
+  oreKey,
   processOre,
   receiveDrill,
   rollTap,
@@ -82,7 +82,7 @@ export function createApp(ctx: AppContext): express.Express {
   });
 
   app.get('/api/state', (req: Request, res: Response) => {
-    const state = settle(load(ctx.db, (req as any).playerId), ctx.now(), ctx.rng);
+    const state = settle(load(ctx.db, (req as any).playerId), ctx.now(), ctx.rng, newId);
     save(ctx.db, state);
     res.json({ player: state, serverTime: ctx.now() });
   });
@@ -90,12 +90,14 @@ export function createApp(ctx: AppContext): express.Express {
   app.post('/api/mine', (req: Request, res: Response) => {
     const playerId = (req as any).playerId as string;
     const now = ctx.now();
-    const requested = Math.floor(Number(req.body?.taps ?? 0));
-    if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_TAP_BATCH) {
+    // Тап — это штука: строки, булевы и дробные значения отклоняются, а не приводятся молча.
+    const taps = req.body?.taps as unknown;
+    if (!Number.isInteger(taps) || (taps as number) <= 0 || (taps as number) > MAX_TAP_BATCH) {
       res.status(400).json({ error: 'bad taps' });
       return;
     }
-    let state = settle(load(ctx.db, playerId), now, ctx.rng);
+    const requested = taps as number;
+    let state = settle(load(ctx.db, playerId), now, ctx.rng, newId);
     const allowed = ctx.limiter.take(playerId, requested, now);
     if (allowed < requested) {
       save(ctx.db, state);
@@ -124,7 +126,7 @@ export function createApp(ctx: AppContext): express.Express {
   ): void {
     const playerId = (req as any).playerId as string;
     const now = ctx.now();
-    const before = settle(load(ctx.db, playerId), now, ctx.rng);
+    const before = settle(load(ctx.db, playerId), now, ctx.rng, newId);
     const result = apply(before, req.body ?? {}, now);
     if (!result) {
       save(ctx.db, before);
@@ -153,7 +155,7 @@ export function createApp(ctx: AppContext): express.Express {
       res.status(403).json({ error: 'deposit window closed' });
       return;
     }
-    const before = settle(load(ctx.db, (req as any).playerId), now, ctx.rng);
+    const before = settle(load(ctx.db, (req as any).playerId), now, ctx.rng, newId);
     const after = sendOre(before, Number(req.body?.amount ?? 0), now);
     if (!after) {
       save(ctx.db, before);
@@ -161,10 +163,14 @@ export function createApp(ctx: AppContext): express.Express {
       return;
     }
     const units = after.deposited - before.deposited;
-    addToPot(ctx.db, after.faction, units);
-    // Сдача тоже продвигает принятые приказы: прирост считается от состояния до отправки.
-    const tracked = syncPendingDrill(trackProgress(before, after));
-    save(ctx.db, tracked);
+    // Котёл и игрок меняются вместе: иначе при сбое записи руда остаётся у игрока, а котёл уже пополнен.
+    let tracked = after;
+    ctx.db.transaction(() => {
+      addToPot(ctx.db, after.faction, units);
+      // Сдача тоже продвигает принятые приказы: прирост считается от состояния до отправки.
+      tracked = syncPendingDrill(trackProgress(before, after));
+      save(ctx.db, tracked);
+    })();
     const pot = readFactions(ctx.db).find((f) => f.id === tracked.faction)?.pot ?? 0;
     ctx.hub.broadcast({ type: 'faction', faction: tracked.faction, pot });
     res.json({ player: tracked, sent: units });
@@ -177,6 +183,8 @@ export function createApp(ctx: AppContext): express.Express {
       const level = Number(body.level);
       const color = body.color as OreColor;
       if (!ORE_LEVELS.includes(level as OreLevel) || !ALL_COLORS.includes(color)) return null;
+      // Меньше партии перерабатывать нечего: без руды действие отклоняется, а не «проходит впустую».
+      if ((state.stock[oreKey(level as OreLevel, color)] ?? 0) < PROCESS_BATCH) return null;
       const result = processOre(state, level as OreLevel, color, ctx.rng, newId);
       return { state: result.state, data: { enhancer: result.enhancer } };
     })
@@ -185,21 +193,18 @@ export function createApp(ctx: AppContext): express.Express {
   app.post('/api/merge', (req: Request, res: Response) => act(req, res, (state, body) => mergeEnhancers(state, String(body.a), String(body.b))));
   app.post('/api/equip', (req: Request, res: Response) =>
     act(req, res, (state, body) => {
-      const slot = Number(body.slot);
-      if (!Number.isInteger(slot)) return null;
-      return equipEnhancer(state, slot, String(body.id));
+      if (!Number.isInteger(body.slot)) return null;
+      return equipEnhancer(state, body.slot as number, String(body.id));
     })
   );
   app.post('/api/unequip', (req: Request, res: Response) => act(req, res, (state, body) => unequipEnhancer(state, String(body.id))));
-  app.post('/api/autotap', (req: Request, res: Response) => act(req, res, (state, body) => setAutoTap(state, Boolean(body.on))));
+  app.post('/api/autotap', (req: Request, res: Response) =>
+    act(req, res, (state, body) => (typeof body.on === 'boolean' ? setAutoTap(state, body.on) : null))
+  );
 
   app.get('/api/commands', (req: Request, res: Response) => {
     const playerId = (req as any).playerId as string;
-    const now = ctx.now();
-    let state = settle(load(ctx.db, playerId), now, ctx.rng);
-    if (state.commands.length < commandSlots(state) && now - state.lastCommandAt >= commandIntervalMs(state)) {
-      state = { ...state, lastCommandAt: now, commands: [...state.commands, generateCommand(state, ctx.rng, now, newId)] };
-    }
+    const state = settle(load(ctx.db, playerId), ctx.now(), ctx.rng, newId);
     save(ctx.db, state);
     res.json({ player: state, commands: state.commands, slots: commandSlots(state) });
   });
@@ -221,8 +226,10 @@ export function createApp(ctx: AppContext): express.Express {
   });
 
   app.get('/api/season', (_req: Request, res: Response) => {
+    const season = readSeason(ctx.db);
     res.json({
-      season: readSeason(ctx.db),
+      // createdAt — внутренний якорь сервера: наружу отдаём только состояние сезона.
+      season: { state: season.state, startedAt: season.startedAt, endedAt: season.endedAt },
       ranking: ranking(ctx.db),
       nextChipWarAt: nextChipWarAt(ctx.now()),
       depositOpen: isDepositWindow(ctx.now())
@@ -249,6 +256,20 @@ export function createApp(ctx: AppContext): express.Express {
       final,
       secondGameUrl: ctx.config.secondGameUrl
     });
+  });
+
+  /**
+   * Финальный обработчик ошибок: разбор тела запроса — ошибка клиента, всё остальное — ошибка сервера.
+   * Стеков и HTML в ответе нет: клиент всегда получает короткий JSON-код.
+   */
+  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const type = (error as { type?: string } | null)?.type;
+    if (type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'bad request' });
+      return;
+    }
+    console.error('request failed:', error);
+    res.status(500).json({ error: 'server error' });
   });
 
   return app;

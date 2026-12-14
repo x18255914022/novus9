@@ -43,6 +43,26 @@ describe('vk', () => {
     expect(verifyVk(params, config.vkAppSecret, NOW)).toEqual({ id: '777', name: 'Игрок 777' });
   });
 
+  it('берёт ник из подписанных vk_first_name и vk_last_name', () => {
+    const params = new URLSearchParams({
+      vk_app_id: '51800000',
+      vk_first_name: 'Иван',
+      vk_last_name: 'Петров',
+      vk_user_id: '777',
+      vk_ts: '1700000000'
+    });
+    const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    params.set('sign', createHmac('sha256', config.vkAppSecret).update(query).digest('base64url'));
+    expect(verifyVk(params, config.vkAppSecret, NOW)).toEqual({ id: '777', name: 'Иван Петров' });
+  });
+
+  it('без имени в параметрах остаётся «Игрок <id>»', () => {
+    const params = new URLSearchParams({ vk_app_id: '1', vk_first_name: ' ', vk_user_id: '777', vk_ts: '1700000000' });
+    const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    params.set('sign', createHmac('sha256', config.vkAppSecret).update(query).digest('base64url'));
+    expect(verifyVk(params, config.vkAppSecret, NOW)?.name).toBe('Игрок 777');
+  });
+
   it('отклоняет подпись с чужим секретом', () => {
     const params = new URLSearchParams({ vk_app_id: '1', vk_user_id: '5' });
     params.set('sign', createHmac('sha256', 'wrong').update('vk_app_id=1&vk_user_id=5').digest('base64url'));

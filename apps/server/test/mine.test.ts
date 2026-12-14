@@ -86,6 +86,29 @@ describe('добыча', () => {
     expect(command.progress).toBeGreaterThan(0);
   });
 
+  it('тапы принимаются только целым числом', async () => {
+    const { app } = setup();
+    const token = await login(app);
+    for (const taps of ['20', true, null, 1.5, 0, 41]) {
+      const res = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps });
+      expect(res.status, `taps=${JSON.stringify(taps)}`).toBe(400);
+    }
+    const ok = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 20 });
+    expect(ok.status).toBe(200);
+  });
+
+  it('битый JSON даёт 400 и JSON-тело, а не HTML со стеком', async () => {
+    const { app } = setup();
+    const res = await request(app)
+      .post('/api/mine')
+      .set('Content-Type', 'application/json')
+      .send('{ битый json');
+    expect(res.status).toBe(400);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.body).toEqual({ error: 'bad request' });
+    expect(res.text).not.toContain('at ');
+  });
+
   it('после секунды ожидания лимит восстанавливается', async () => {
     const { app, tick } = setup();
     const token = await login(app);

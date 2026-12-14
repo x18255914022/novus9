@@ -67,5 +67,10 @@ export function verifyDesantToken(token: string, secret: string): DesantPayload 
   const left = Buffer.from(signature);
   const right = Buffer.from(expected);
   if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
-  return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as DesantPayload;
+  // Подпись верна, но тело может быть чем угодно: битый JSON — это недействительный жетон, а не сбой.
+  try {
+    return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as DesantPayload;
+  } catch {
+    return null;
+  }
 }

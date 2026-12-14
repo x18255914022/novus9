@@ -1,24 +1,59 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { mulberry32, oreKey, type PlayerState } from '@novus/shared';
-import { createApp } from '../src/app';
-import { openDb } from '../src/db';
+import { PROCESS_BATCH, mulberry32, oreKey, type PlayerState } from '@novus/shared';
+import { createApp, type AppContext } from '../src/app';
+import { openDb, type Db } from '../src/db';
+import { read as readFactions } from '../src/factions';
 import { TokenBucket } from '../src/limiter';
 import { load, save } from '../src/repo';
 
 function setup() {
   const db = openDb(':memory:');
   let clock = 0;
-  const app = createApp({
+  const ctx: AppContext = {
     db,
     config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '', allowDevAuth: true },
     rng: mulberry32(5),
     now: () => clock,
     hub: { broadcast() {}, add() {} },
     limiter: new TokenBucket(20)
-  });
-  return { app, db, tick: (ms: number) => { clock += ms; } };
+  };
+  const app = createApp(ctx);
+  return { app, db, ctx, tick: (ms: number) => { clock += ms; } };
 }
+
+/**
+ * База, у которой запись игрока падает: так проверяется, что котёл и сохранение — одна транзакция.
+ * Остальные запросы проходят как обычно.
+ */
+function failingPlayerSave(db: Db): Db {
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === 'prepare') {
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (!sql.includes('UPDATE players')) return statement;
+          return new Proxy(statement, {
+            get(statementTarget, key) {
+              if (key === 'run') {
+                return () => {
+                  throw new Error('disk I/O error');
+                };
+              }
+              const value = Reflect.get(statementTarget, key, statementTarget);
+              return typeof value === 'function' ? value.bind(statementTarget) : value;
+            }
+          });
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }
+  }) as Db;
+}
+
+/** Окно сдачи открыто за три часа до первой ЧВ: 17:00 UTC первого дня минус три часа. */
+const DEPOSIT_WINDOW_START = 50_400_000;
 
 async function login(app: any, db: any, patch: Partial<PlayerState> = {}) {
   const res = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'dev-1', name: 'Тест', faction: 'crystal' });
@@ -64,9 +99,59 @@ describe('база и телепорт', () => {
     const off = await request(app).post('/api/autotap').set('Authorization', `Bearer ${token}`).send({ on: false });
     expect(off.body.player.autoTap).toBe(false);
   });
+
+  it('тумблер авто-тапа принимает только булево значение', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db);
+    const bad = await request(app).post('/api/autotap').set('Authorization', `Bearer ${token}`).send({ on: 'false' });
+    expect(bad.status).toBe(400);
+    const off = await request(app).post('/api/autotap').set('Authorization', `Bearer ${token}`).send({ on: false });
+    expect(off.status).toBe(200);
+    expect(off.body.player.autoTap).toBe(false);
+  });
+
+  it('слот усилителя — целое число, null отклоняется', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { enhancers: [{ id: 'e1', type: 'might', level: 1, slot: null }] });
+    const bad = await request(app).post('/api/equip').set('Authorization', `Bearer ${token}`).send({ id: 'e1', slot: null });
+    expect(bad.status).toBe(400);
+    const ok = await request(app).post('/api/equip').set('Authorization', `Bearer ${token}`).send({ id: 'e1', slot: 0 });
+    expect(ok.status).toBe(200);
+    expect(ok.body.player.enhancers[0].slot).toBe(0);
+  });
+
+  it('сдача руды и котёл меняются одной транзакцией', async () => {
+    const { app, db, ctx, tick } = setup();
+    const token = await login(app, db, { stock: { [oreKey(1, 'red')]: 100 }, energy: 500 });
+    tick(DEPOSIT_WINDOW_START);
+    // Запись игрока падает: без общей транзакции котёл уже был бы пополнен.
+    ctx.db = failingPlayerSave(db);
+    const res = await request(app).post('/api/teleport/send').set('Authorization', `Bearer ${token}`).send({ amount: 10 });
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'server error' });
+    expect(readFactions(db).find((f) => f.id === 'crystal')?.pot).toBe(0);
+  });
 });
 
 describe('усилители и приказы', () => {
+  it('переработка без руды отвечает 400, а не «пустым» успехом', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { stock: { [oreKey(1, 'red')]: PROCESS_BATCH - 1 } });
+    const res = await request(app).post('/api/process').set('Authorization', `Bearer ${token}`).send({ level: 1, color: 'red' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('invalid action');
+    const empty = await request(app).post('/api/process').set('Authorization', `Bearer ${token}`).send({ level: 2, color: 'blue' });
+    expect(empty.status).toBe(400);
+  });
+
+  it('переработка ровно партии проходит', async () => {
+    const { app, db } = setup();
+    const token = await login(app, db, { stock: { [oreKey(1, 'red')]: PROCESS_BATCH } });
+    const res = await request(app).post('/api/process').set('Authorization', `Bearer ${token}`).send({ level: 1, color: 'red' });
+    expect(res.status).toBe(200);
+    expect(res.body.player.stock[oreKey(1, 'red')] ?? 0).toBe(0);
+  });
+
   it('переработка списывает руду и иногда даёт усилитель', async () => {
     const { app, db } = setup();
     const token = await login(app, db, { stock: { [oreKey(1, 'red')]: 500 } });
