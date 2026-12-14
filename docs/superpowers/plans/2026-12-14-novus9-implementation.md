@@ -1802,6 +1802,8 @@ export function openDb(path: string): Db {
       started_at INTEGER NOT NULL,
       ended_at INTEGER
     );
+    -- В Task 10 таблица season меняется: добавляется created_at, а started_at
+    -- становится nullable (сезон начинается с первой ЧВ, а не с запуска сервера).
     CREATE TABLE IF NOT EXISTS chipwars (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ran_at INTEGER NOT NULL
@@ -2843,7 +2845,7 @@ git commit -m "feat: base, teleport, processing, enhancers, commands and weapons
 
 **Files:**
 - Create: `apps/server/src/factions.ts`, `apps/server/src/season.ts`, `apps/server/src/desant.ts`, `apps/server/src/ws.ts`
-- Modify: `apps/server/src/app.ts`, `apps/server/src/index.ts`
+- Modify: `apps/server/src/db.ts`, `apps/server/src/app.ts`, `apps/server/src/index.ts`
 - Test: `apps/server/test/season.test.ts`
 
 **Interfaces:**
@@ -2851,7 +2853,7 @@ git commit -m "feat: base, teleport, processing, enhancers, commands and weapons
 - Produces:
   - `addToPot(db, faction, units): void`, `read(db): FactionRow[]`
   - `start(db, now)`, `readSeason(db)`, `ranking(db): RankRow[]`, `runChipWar(db, now)`, `checkFinal(db, now)`
-  - `makeDesantToken(player, rank, secret, now): string`, `verifyDesantToken(token, secret): DesantPayload | null`
+  - `makeDesantToken(player, rank, season, secret, now): string`, `verifyDesantToken(token, secret): DesantPayload | null`
   - `createHub(server): Hub`
   - HTTP: `GET /api/faction`, `GET /api/season`, `GET /api/desant`
 
@@ -2860,7 +2862,7 @@ git commit -m "feat: base, teleport, processing, enhancers, commands and weapons
 ```ts
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { createPlayerState, mulberry32, oreKey } from '@novus/shared';
+import { SEASON_DRILL5_TARGET, SEASON_MAX_DAYS, createPlayerState, mulberry32, oreKey } from '@novus/shared';
 import { createApp } from '../src/app';
 import { nextChipWarAt } from '../src/chipwar';
 import { makeDesantToken, verifyDesantToken } from '../src/desant';
@@ -2868,14 +2870,16 @@ import { openDb } from '../src/db';
 import { addToPot, read } from '../src/factions';
 import { TokenBucket } from '../src/limiter';
 import { load, save } from '../src/repo';
-import { checkFinal, ranking, runChipWar, start } from '../src/season';
+import { checkFinal, ranking, readSeason, runChipWar, start } from '../src/season';
 
-function setup() {
+const DAY = 24 * 3600 * 1000;
+
+function setup(desantSecret = 'secret') {
   const db = openDb(':memory:');
   let clock = Date.UTC(2026, 0, 1, 12, 0, 0);
   const app = createApp({
     db,
-    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 'secret', secondGameUrl: '', allowDevAuth: true },
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret, secondGameUrl: '', allowDevAuth: true },
     rng: mulberry32(5),
     now: () => clock,
     hub: { broadcast() {}, add() {} },
@@ -2885,22 +2889,28 @@ function setup() {
 }
 
 describe('чип-война и сезон', () => {
-  it('до первой ЧВ котёл не переносится', () => {
+  it('до первой ЧВ котёл не переносится, сезон не начат и мест нет', () => {
     const { db, clock } = setup();
     start(db, clock());
     addToPot(db, 'crystal', 100);
     expect(runChipWar(db, clock()).ran).toBe(false);
     expect(read(db).find((f) => f.id === 'crystal')?.pot).toBe(100);
+    expect(readSeason(db).state).toBe('pending');
+    expect(readSeason(db).startedAt).toBeNull();
+    expect(ranking(db)).toEqual([]);
   });
 
-  it('ЧВ переносит котёл в сезонный зачёт и обнуляет котёл', () => {
+  it('первая ЧВ начинает сезон, переносит котёл в зачёт и обнуляет котёл', () => {
     const { db, clock, setClock } = setup();
     start(db, clock());
     addToPot(db, 'crystal', 500);
     addToPot(db, 'vortex', 200);
-    setClock(nextChipWarAt(clock()));
+    const first = nextChipWarAt(clock());
+    setClock(first);
     const result = runChipWar(db, clock());
     expect(result.ran).toBe(true);
+    expect(readSeason(db).state).toBe('active');
+    expect(readSeason(db).startedAt).toBe(first);
     expect(read(db).find((f) => f.id === 'crystal')?.seasonScore).toBe(500);
     expect(read(db).find((f) => f.id === 'crystal')?.pot).toBe(0);
   });
@@ -2930,40 +2940,122 @@ describe('чип-война и сезон', () => {
     ]);
   });
 
-  it('сезон закрывается, когда все фракции набрали 500 игроков с буром 5', () => {
+  it('при равном зачёте выше место у фракции с большим числом игроков с буром 5', () => {
+    const { db, clock, setClock } = setup();
+    start(db, clock());
+    addToPot(db, 'crystal', 10);
+    setClock(nextChipWarAt(clock()));
+    runChipWar(db, clock());
+    db.prepare('UPDATE factions SET season_score = 500, drill5_count = 1, score_reached_at = 1000').run();
+    db.prepare('UPDATE factions SET drill5_count = 2 WHERE id = ?').run('vortex');
+    expect(ranking(db).map((r) => r.faction)).toEqual(['vortex', 'crystal', 'shadow']);
+  });
+
+  it('при равном зачёте и числе игроков с буром 5 выше место у достигшей зачёта раньше', () => {
+    const { db, clock, setClock } = setup();
+    start(db, clock());
+    addToPot(db, 'crystal', 10);
+    setClock(nextChipWarAt(clock()));
+    runChipWar(db, clock());
+    db.prepare('UPDATE factions SET season_score = 500, drill5_count = 2, score_reached_at = 1000').run();
+    db.prepare('UPDATE factions SET score_reached_at = 2000 WHERE id = ?').run('shadow');
+    expect(ranking(db).map((r) => r.faction)).toEqual(['crystal', 'vortex', 'shadow']);
+  });
+
+  it('предохранитель считает 60 суток от первой ЧВ', () => {
+    const { db, clock, setClock } = setup();
+    start(db, clock());
+    const first = nextChipWarAt(clock());
+    setClock(first);
+    runChipWar(db, clock());
+    setClock(first + SEASON_MAX_DAYS * DAY - 60_000);
+    expect(checkFinal(db, clock()).ended).toBe(false);
+    expect(readSeason(db).state).toBe('active');
+    setClock(first + SEASON_MAX_DAYS * DAY);
+    expect(checkFinal(db, clock()).ended).toBe(true);
+    expect(readSeason(db).state).toBe('ended');
+    expect(readSeason(db).endedAt).toBe(first + SEASON_MAX_DAYS * DAY);
+    expect(runChipWar(db, clock() + DAY).ran).toBe(false);
+  });
+
+  it('сезон закрывается, когда все фракции набрали порог игроков с буром 5', () => {
+    const { db, clock, setClock } = setup();
+    start(db, clock());
+    setClock(nextChipWarAt(clock()));
+    runChipWar(db, clock());
+    db.prepare('UPDATE factions SET drill5_count = ?').run(SEASON_DRILL5_TARGET);
+    expect(checkFinal(db, clock()).ended).toBe(true);
+    expect(readSeason(db).state).toBe('ended');
+    expect(readSeason(db).endedAt).toBe(clock());
+  });
+
+  it('checkFinal не закрывает сезон, который ещё не начался', () => {
     const { db, clock } = setup();
     start(db, clock());
-    db.prepare('UPDATE factions SET drill5_count = 500').run();
-    expect(checkFinal(db, clock()).ended).toBe(true);
-    expect(ranking(db)[0].place).toBe(1);
+    db.prepare('UPDATE factions SET drill5_count = ?').run(SEASON_DRILL5_TARGET);
+    expect(checkFinal(db, clock()).ended).toBe(false);
+    expect(readSeason(db).state).toBe('pending');
   });
 });
 
 describe('жетон десанта', () => {
   it('подписывается и проверяется', () => {
     const state = createPlayerState('p1', 'Тест', 'crystal', 0);
-    const token = makeDesantToken(state, { place: 2, multiplier: 1.2, score: 500 }, 'secret', 1000);
+    const token = makeDesantToken(state, { place: 2, multiplier: 1.2, score: 500 }, { id: 77, final: false }, 'secret', 1000);
     const parsed = verifyDesantToken(token, 'secret')!;
     expect(parsed.faction).toBe('crystal');
     expect(parsed.place).toBe(2);
     expect(parsed.multiplier).toBe(1.2);
+    expect(parsed.season).toBe(77);
+    expect(parsed.final).toBe(false);
     expect(verifyDesantToken(token, 'other')).toBeNull();
   });
 });
 
 describe('маршруты', () => {
-  it('отдаёт фракцию, сезон и жетон', async () => {
+  it('до первой ЧВ мест нет и жетон не выдаётся', async () => {
     const { app, db, clock } = setup();
     start(db, clock());
     const auth = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'd1', name: 'Тест', faction: 'vortex' });
     const token = auth.body.token as string;
+    const season = await request(app).get('/api/season').set('Authorization', `Bearer ${token}`);
+    expect(season.body.season.state).toBe('pending');
+    expect(season.body.ranking).toEqual([]);
+    const desant = await request(app).get('/api/desant').set('Authorization', `Bearer ${token}`);
+    expect(desant.status).toBe(409);
+    expect(desant.body.error).toBe('season not started');
+    expect(typeof desant.body.nextChipWarAt).toBe('number');
+  });
+
+  it('после первой ЧВ отдаёт фракцию, сезон и жетон', async () => {
+    const { app, db, clock, setClock } = setup();
+    start(db, clock());
+    addToPot(db, 'vortex', 300);
+    const auth = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'd1', name: 'Тест', faction: 'vortex' });
+    const token = auth.body.token as string;
+    setClock(nextChipWarAt(clock()));
+    runChipWar(db, clock());
     const faction = await request(app).get('/api/faction').set('Authorization', `Bearer ${token}`);
     expect(faction.status).toBe(200);
     expect(faction.body.factions).toHaveLength(3);
+    expect(faction.body.ranking).toHaveLength(3);
     const season = await request(app).get('/api/season').set('Authorization', `Bearer ${token}`);
+    expect(season.body.season.state).toBe('active');
     expect(season.body.ranking).toHaveLength(3);
     const desant = await request(app).get('/api/desant').set('Authorization', `Bearer ${token}`);
+    expect(desant.status).toBe(200);
     expect(typeof desant.body.token).toBe('string');
+    expect(desant.body.place).toBe(1);
+    expect(desant.body.final).toBe(false);
+    expect(verifyDesantToken(desant.body.token, 'secret')?.season).toBe(readSeason(db).startedAt);
+  });
+
+  it('без настроенного секрета жетон не выдаётся', async () => {
+    const { app, db, clock } = setup('');
+    start(db, clock());
+    const auth = await request(app).post('/api/auth').send({ platform: 'dev', devUid: 'd1', name: 'Тест', faction: 'vortex' });
+    const desant = await request(app).get('/api/desant').set('Authorization', `Bearer ${auth.body.token}`);
+    expect(desant.status).toBe(503);
   });
 
   it('отправка руды в окно ЧВ пополняет котёл фракции', async () => {
@@ -3014,17 +3106,43 @@ export function addToPot(db: Db, faction: FactionId, units: number): void {
 }
 ```
 
-- [ ] **Step 4: Написать `apps/server/src/season.ts`**
+- [ ] **Step 4: Схема сезона в `apps/server/src/db.ts` и `apps/server/src/season.ts`**
+
+Сезон начинается с первой ЧВ после запуска, поэтому строка сезона появляется заранее
+со статусом `pending`, а `started_at` заполняется только первой ЧВ. Время запуска
+(`created_at`) нужно как якорь для первой ЧВ: без него первая ЧВ прошла бы сразу
+при старте сервера, а не в ближайшие 20:00 МСК.
+
+В `apps/server/src/db.ts` заменить таблицу `season`:
+
+```sql
+    CREATE TABLE IF NOT EXISTS season (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      state TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      started_at INTEGER,
+      ended_at INTEGER
+    );
+```
+
+Локальная база, созданная до этой правки (файл `apps/server/data/novus.sqlite`), со старой
+таблицей `season` несовместима — файл нужно удалить; в репозиторий он не попадает.
 
 ```ts
+// apps/server/src/season.ts
 import { FACTIONS, PLACE_MULTIPLIER, SEASON_DRILL5_TARGET, SEASON_MAX_DAYS, type FactionId } from '@novus/shared';
 import { nextChipWarAt } from './chipwar';
 import type { Db } from './db';
 import { read } from './factions';
 
+export type SeasonState = 'pending' | 'active' | 'ended';
+
 export interface SeasonRow {
-  state: 'active' | 'ended';
-  startedAt: number;
+  state: SeasonState;
+  /** Время запуска сервера — якорь для первой ЧВ. */
+  createdAt: number;
+  /** Время первой ЧВ; null, пока сезон не начался. */
+  startedAt: number | null;
   endedAt: number | null;
 }
 
@@ -3037,15 +3155,18 @@ export interface RankRow {
 
 export function readSeason(db: Db): SeasonRow {
   const row = db.prepare('SELECT * FROM season WHERE id = 1').get() as any;
-  if (!row) return { state: 'active', startedAt: 0, endedAt: null };
-  return { state: row.state, startedAt: row.started_at, endedAt: row.ended_at ?? null };
+  if (!row) return { state: 'pending', createdAt: 0, startedAt: null, endedAt: null };
+  return { state: row.state, createdAt: row.created_at, startedAt: row.started_at ?? null, endedAt: row.ended_at ?? null };
 }
 
+/** Создаёт строку сезона. Сам сезон начинается не здесь, а с первой ЧВ. */
 export function start(db: Db, now: number): void {
-  db.prepare('INSERT OR IGNORE INTO season (id, state, started_at) VALUES (1, ?, ?)').run('active', now);
+  db.prepare(`INSERT OR IGNORE INTO season (id, state, created_at) VALUES (1, 'pending', ?)`).run(now);
 }
 
+/** Места назначаются только после первой ЧВ: до неё сезон не начат. */
 export function ranking(db: Db): RankRow[] {
+  if (readSeason(db).state === 'pending') return [];
   const rows = read(db).sort((a, b) => {
     if (b.seasonScore !== a.seasonScore) return b.seasonScore - a.seasonScore;
     if (b.drill5Count !== a.drill5Count) return b.drill5Count - a.drill5Count;
@@ -3059,13 +3180,15 @@ export function ranking(db: Db): RankRow[] {
   }));
 }
 
-/** Переносит котлы в сезонный зачёт. Запускается не чаще одного раза в сутки. */
+/** Переносит котлы в сезонный зачёт. Первая ЧВ после запуска начинает сезон. */
 export function runChipWar(db: Db, now: number): { ran: boolean; ranking: RankRow[] } {
-  if (readSeason(db).state === 'ended') return { ran: false, ranking: ranking(db) };
+  const season = readSeason(db);
+  if (season.state === 'ended' || season.createdAt === 0) return { ran: false, ranking: ranking(db) };
   const last = db.prepare('SELECT MAX(ran_at) AS last FROM chipwars').get() as { last: number | null };
-  const anchor = last.last ?? readSeason(db).startedAt;
+  const anchor = last.last ?? season.createdAt;
   if (now < nextChipWarAt(anchor)) return { ran: false, ranking: ranking(db) };
   db.transaction(() => {
+    db.prepare(`UPDATE season SET state = 'active', started_at = ? WHERE id = 1 AND state = 'pending'`).run(now);
     db.prepare('UPDATE factions SET season_score = season_score + pot, score_reached_at = ? WHERE pot > 0').run(now);
     db.prepare('UPDATE factions SET pot = 0').run();
     db.prepare(
@@ -3078,12 +3201,14 @@ export function runChipWar(db: Db, now: number): { ran: boolean; ranking: RankRo
 }
 
 export function checkFinal(db: Db, now: number): { ended: boolean } {
-  if (readSeason(db).state === 'ended') return { ended: true };
+  const season = readSeason(db);
+  if (season.state === 'ended') return { ended: true };
+  if (season.state !== 'active' || season.startedAt === null) return { ended: false };
   const rows = read(db);
   const everyone = FACTIONS.every((faction) => (rows.find((r) => r.id === faction)?.drill5Count ?? 0) >= SEASON_DRILL5_TARGET);
-  const expired = now >= readSeason(db).startedAt + SEASON_MAX_DAYS * 24 * 3600 * 1000;
+  const expired = now >= season.startedAt + SEASON_MAX_DAYS * 24 * 3600 * 1000;
   if (!everyone && !expired) return { ended: false };
-  db.prepare("UPDATE season SET state = 'ended', ended_at = ? WHERE id = 1").run(now);
+  db.prepare(`UPDATE season SET state = 'ended', ended_at = ? WHERE id = 1`).run(now);
   return { ended: true };
 }
 ```
@@ -3091,6 +3216,7 @@ export function checkFinal(db: Db, now: number): { ended: boolean } {
 - [ ] **Step 5: Написать `apps/server/src/desant.ts` и `apps/server/src/ws.ts`**
 
 ```ts
+// apps/server/src/desant.ts
 // apps/server/src/desant.ts
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Enhancer, FactionId } from '@novus/shared';
@@ -3106,6 +3232,10 @@ export interface DesantPayload {
   weapons: string[];
   drill: number;
   enhancers: Enhancer[];
+  /** Номер сезона — время первой ЧВ сезона в миллисекундах. */
+  season: number;
+  /** true, если сезон завершён и жетон финальный. */
+  final: boolean;
   issuedAt: number;
 }
 
@@ -3118,7 +3248,18 @@ export interface DesantPlayer {
   enhancers: Enhancer[];
 }
 
-export function makeDesantToken(player: DesantPlayer, rank: { place: number; multiplier: number; score: number }, secret: string, now: number): string {
+export interface DesantSeason {
+  id: number;
+  final: boolean;
+}
+
+export function makeDesantToken(
+  player: DesantPlayer,
+  rank: { place: number; multiplier: number; score: number },
+  season: DesantSeason,
+  secret: string,
+  now: number
+): string {
   const payload: DesantPayload = {
     v: 1,
     player: player.id,
@@ -3130,6 +3271,8 @@ export function makeDesantToken(player: DesantPlayer, rank: { place: number; mul
     weapons: player.weapons,
     drill: player.drill,
     enhancers: player.enhancers,
+    season: season.id,
+    final: season.final,
     issuedAt: now
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -3178,7 +3321,7 @@ export function createHub(server: Server): Hub {
 ```ts
 import { makeDesantToken } from './desant';
 import { addToPot, read as readFactions } from './factions';
-import { checkFinal, ranking, readSeason, runChipWar, start as startSeason } from './season';
+import { ranking, readSeason } from './season';
 ```
 
 Заменить маршрут `app.post('/api/teleport/send', ...)` из Task 9 на версию, которая пополняет котёл фракции:
@@ -3225,14 +3368,22 @@ import { checkFinal, ranking, readSeason, runChipWar, start as startSeason } fro
       res.status(503).json({ error: 'desant secret not configured' });
       return;
     }
+    const season = readSeason(ctx.db);
+    if (season.state === 'pending' || season.startedAt === null) {
+      res.status(409).json({ error: 'season not started', nextChipWarAt: nextChipWarAt(ctx.now()) });
+      return;
+    }
     const state = load(ctx.db, (req as any).playerId);
     const rank = ranking(ctx.db).find((r) => r.faction === state.faction)!;
+    const final = season.state === 'ended';
     res.json({
-      token: makeDesantToken(state, rank, ctx.config.desantSecret, ctx.now()),
+      token: makeDesantToken(state, rank, { id: season.startedAt, final }, ctx.config.desantSecret, ctx.now()),
       place: rank.place,
       multiplier: rank.multiplier,
+      final,
       secondGameUrl: ctx.config.secondGameUrl
     });
+  });
   });
 ```
 
@@ -3963,7 +4114,7 @@ import {
 } from '@novus/shared';
 import { request } from '../api';
 import { store } from '../store';
-import { COLOR_NAMES } from './format';
+import { COLOR_NAMES, formatTime } from './format';
 import { factionName, factionWeapons, structureList, type TabId } from './tabs';
 
 function structureEffect(player: PlayerState, id: StructureId, level: number): string {
@@ -4051,9 +4202,15 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
   }
 
   if (tab === 'desant') {
+    if (extra.seasonState === 'pending') {
+      return `
+      <h2>Высадка</h2>
+      <div class="card">Сезон начнётся с первой чип-войны.<br/>До неё места фракций не определяются, жетон десанта не выдаётся.</div>
+      <div class="card">Ближайшая ЧВ через <b>${formatTime(extra.nextChipWarAt - Date.now())}</b></div>`;
+    }
     return `
       <h2>Высадка</h2>
-      <div class="card">Место фракции: <b>${extra.place ?? '—'}</b><br/>Множитель стартовых ресурсов: <b>×${extra.multiplier ?? 1}</b></div>
+      <div class="card">Место фракции: <b>${extra.place ?? '—'}</b><br/>Множитель стартовых ресурсов: <b>×${extra.multiplier ?? 1}</b><br/>${extra.final ? 'Сезон завершён — жетон финальный' : 'Сезон идёт — жетон обновится после следующей ЧВ'}</div>
       <div class="card"><div class="dim">Жетон десанта</div><textarea readonly id="desant-token">${extra.token ?? ''}</textarea></div>
       ${extra.secondGameUrl ? `<a class="button" href="${extra.secondGameUrl}">Перейти во вторую игру</a>` : '<div class="dim">Вторая игра ещё не открыта</div>'}`;
   }
@@ -4070,11 +4227,18 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
     extra.depositOpen = season.depositOpen;
   }
   if (tab === 'desant') {
-    const desant = await request<{ token: string; place: number; multiplier: number; secondGameUrl: string }>('GET', '/api/desant');
-    extra.token = desant.token;
-    extra.place = desant.place;
-    extra.multiplier = desant.multiplier;
-    extra.secondGameUrl = desant.secondGameUrl;
+    const season = await request<{ season: { state: string }; nextChipWarAt: number }>('GET', '/api/season');
+    extra.seasonState = season.season.state;
+    extra.nextChipWarAt = season.nextChipWarAt;
+    // До первой ЧВ мест нет и жетон не выдаётся (сервер отвечает 409).
+    if (season.season.state !== 'pending') {
+      const desant = await request<{ token: string; place: number; multiplier: number; final: boolean; secondGameUrl: string }>('GET', '/api/desant');
+      extra.token = desant.token;
+      extra.place = desant.place;
+      extra.multiplier = desant.multiplier;
+      extra.final = desant.final;
+      extra.secondGameUrl = desant.secondGameUrl;
+    }
   }
   root.dataset.tab = tab;
   root.innerHTML = html(player, tab, extra);
