@@ -11,7 +11,7 @@ import {
   upgradeCost,
   upgradeStructure
 } from '../src/sim/base';
-import { createPlayerState, oreKey, storageCapacity } from '../src/sim/mining';
+import { createPlayerState, oreKey, storageCapacity, storageUsed } from '../src/sim/mining';
 import type { PlayerState } from '../src/types';
 
 function player(now = 0): PlayerState {
@@ -25,6 +25,11 @@ describe('энергия', () => {
     expect(energyCapacity(state)).toBe(100);
     const capped = accrueEnergy(state, 1_000_000);
     expect(capped.energy).toBe(100);
+  });
+
+  it('энергия выше ёмкости не сгорает', () => {
+    const state = accrueEnergy({ ...player(0), energy: 350 }, 10_000);
+    expect(state.energy).toBe(350);
   });
 });
 
@@ -104,7 +109,8 @@ describe('авто-тап', () => {
     const state = { ...player(0), energy: 100, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
     const result = applyAutoTaps(state, 10_000, mulberry32(1));
     expect(result.taps).toBe(20);
-    expect(result.state.energy).toBe(80);
+    // За 10 с установка выработала 10 энергии, авто-тап потратил 20: 100 + 10 − 20 = 90.
+    expect(result.state.energy).toBe(90);
     // Базовая руда — ровно одна единица за тап; редкая руда падает сверху отдельным ключом `L:rare`.
     const base = Object.entries(result.state.stock)
       .filter(([key]) => !key.endsWith(':rare'))
@@ -116,5 +122,25 @@ describe('авто-тап', () => {
     const state = { ...player(0), energy: 100, stock: { [oreKey(1, 'red')]: 495 }, enhancers: [{ id: 'e1', type: 'flow' as const, level: 2, slot: 0 }] };
     const result = applyAutoTaps(state, 10_000, mulberry32(1));
     expect(result.taps).toBeLessThanOrEqual(5);
+  });
+
+  it('быстрее выработки — ограничено энергией', () => {
+    const state = { ...player(0), energy: 0, enhancers: [{ id: 'e1', type: 'flow' as const, level: 5, slot: 0 }] };
+    const result = applyAutoTaps(state, 10_000, mulberry32(1));
+    expect(result.taps).toBe(10);
+  });
+
+  it('офлайн: до 2 часов, дальше потолок', () => {
+    const state = {
+      ...player(0),
+      structures: { storage: 5, reactor: 1, comm: 1, teleport: 1 },
+      enhancers: [{ id: 'e1', type: 'flow' as const, level: 1, slot: 0 }]
+    };
+    const twoHours = applyAutoTaps(state, 2 * 3600 * 1000, mulberry32(1));
+    const threeHours = applyAutoTaps(state, 3 * 3600 * 1000, mulberry32(1));
+    expect(twoHours.taps).toBe(7200);
+    expect(threeHours.taps).toBe(7200);
+    expect(twoHours.state.energy).toBe(0);
+    expect(storageUsed(twoHours.state)).toBeLessThanOrEqual(storageCapacity(twoHours.state));
   });
 });
