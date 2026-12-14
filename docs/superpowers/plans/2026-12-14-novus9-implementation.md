@@ -2703,7 +2703,10 @@ export function isDepositWindow(now: number): boolean {
 
 ```ts
 import {
+  ALL_COLORS,
   MAX_TAP_BATCH,
+  ORE_LEVELS,
+  STRUCTURES,
   WEAPONS,
   acceptCommand,
   applyTap,
@@ -2718,6 +2721,8 @@ import {
   rollTap,
   sendOre,
   setAutoTap,
+  syncPendingDrill,
+  trackProgress,
   unequipEnhancer,
   upgradeStructure,
   type OreColor,
@@ -2752,12 +2757,18 @@ import { newId } from './repo';
     const isWrapped = typeof result === 'object' && 'state' in result;
     const state = isWrapped ? (result as { state: PlayerState }).state : (result as PlayerState);
     const data = isWrapped ? (result as { data: object }).data : {};
-    const tracked = settle(state, now, ctx.rng);
+    // Действие тоже продвигает принятые приказы: прирост считается от состояния до действия.
+    const tracked = syncPendingDrill(trackProgress(before, state));
     save(ctx.db, tracked);
     res.json({ player: tracked, ...data });
   }
 
-  app.post('/api/upgrade', (req, res) => act(req, res, (state, body) => upgradeStructure(state, body.structure as StructureId)));
+  app.post('/api/upgrade', (req, res) =>
+    act(req, res, (state, body) => {
+      if (!STRUCTURES.includes(body.structure as StructureId)) return null;
+      return upgradeStructure(state, body.structure as StructureId);
+    })
+  );
 
   app.post('/api/teleport/send', (req, res) => {
     if (!isDepositWindow(ctx.now())) {
@@ -2771,13 +2782,22 @@ import { newId } from './repo';
 
   app.post('/api/process', (req, res) =>
     act(req, res, (state, body) => {
-      const result = processOre(state, body.level as OreLevel, body.color as OreColor, ctx.rng, newId);
+      const level = Number(body.level);
+      const color = body.color as OreColor;
+      if (!ORE_LEVELS.includes(level as OreLevel) || !ALL_COLORS.includes(color)) return null;
+      const result = processOre(state, level as OreLevel, color, ctx.rng, newId);
       return { state: result.state, data: { enhancer: result.enhancer } };
     })
   );
 
   app.post('/api/merge', (req, res) => act(req, res, (state, body) => mergeEnhancers(state, String(body.a), String(body.b))));
-  app.post('/api/equip', (req, res) => act(req, res, (state, body) => equipEnhancer(state, Number(body.slot), String(body.id))));
+  app.post('/api/equip', (req, res) =>
+    act(req, res, (state, body) => {
+      const slot = Number(body.slot);
+      if (!Number.isInteger(slot)) return null;
+      return equipEnhancer(state, slot, String(body.id));
+    })
+  );
   app.post('/api/unequip', (req, res) => act(req, res, (state, body) => unequipEnhancer(state, String(body.id))));
   app.post('/api/autotap', (req, res) => act(req, res, (state, body) => setAutoTap(state, Boolean(body.on))));
 
