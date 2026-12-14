@@ -224,7 +224,7 @@ export const STRUCTURE_COLOR: Record<StructureId, BaseColor> = {
   comm: 'green',
   teleport: 'red'
 };
-/** Индекс = целевой уровень сооружения. Руда требуется уровня (целевой − 1). */
+/** Индекс = текущий уровень сооружения. Руда требуется того же уровня, что и текущий. */
 export const STRUCTURE_COST = [0, 100, 150, 200, 250];
 export const STORAGE_CAPACITY = [0, 500, 1000, 2000, 4000, 8000];
 export const REACTOR_GEN = [0, 1, 2, 4, 8, 16];
@@ -274,6 +274,8 @@ export const FACTION_NAMES: Record<FactionId, string> = {
 };
 
 export const CONTRIBUTION_RATE = 0.1;
+export const MIN_CONTRIBUTION_PER_SEND = 1;
+export const PROCESS_RARE_LEVEL = 2;
 export const CHIPWAR_HOUR_UTC = 17;
 export const CHIPWAR_MINUTE_UTC = 0;
 export const DEPOSIT_WINDOW_MS = 3 * 3600 * 1000;
@@ -846,6 +848,7 @@ import {
   AUTOTAP_ENERGY,
   CONTRIBUTION_RATE,
   DRILL_RECEIVE_ENERGY,
+  MIN_CONTRIBUTION_PER_SEND,
   OFFLINE_AUTOTAP_CAP_MS,
   ORE_LEVELS,
   REACTOR_CAPACITY,
@@ -880,7 +883,7 @@ export function upgradeCost(state: PlayerState, id: StructureId): { level: OreLe
   const current = state.structures[id];
   if (current >= MAX_STRUCTURE_LEVEL) return null;
   const target = current + 1;
-  return { level: (target - 1) as OreLevel, color: STRUCTURE_COLOR[id], amount: STRUCTURE_COST[target] };
+  return { level: (target - 1) as OreLevel, color: STRUCTURE_COLOR[id], amount: STRUCTURE_COST[current] };
 }
 
 export function upgradeStructure(state: PlayerState, id: StructureId): PlayerState | null {
@@ -896,7 +899,7 @@ export function upgradeStructure(state: PlayerState, id: StructureId): PlayerSta
 }
 
 export function contributionFor(units: number): number {
-  return Math.max(1, Math.floor(units * CONTRIBUTION_RATE));
+  return Math.max(MIN_CONTRIBUTION_PER_SEND, Math.floor(units * CONTRIBUTION_RATE));
 }
 
 /** Списывает руду из хранилища, начиная с младшего уровня. */
@@ -1120,6 +1123,7 @@ import {
   PROCESS_BATCH,
   PROCESS_CHANCE_PER_LEVEL,
   PROCESS_RARE_CHANCE,
+  PROCESS_RARE_LEVEL,
   SLOT_UNLOCK_DRILL
 } from '../config';
 import type { Rng } from '../rng';
@@ -1153,7 +1157,7 @@ export function processOre(
   if (rng.next() >= processChance(level, color)) return { state: spent, enhancer: null };
   const type: EnhancerType =
     color === 'rare' ? ENHANCER_BY_COLOR[BASE_COLORS[Math.floor(rng.next() * BASE_COLORS.length)]] : ENHANCER_BY_COLOR[color];
-  const enhancer: Enhancer = { id: newId(), type, level: color === 'rare' ? 2 : 1, slot: null };
+  const enhancer: Enhancer = { id: newId(), type, level: color === 'rare' ? PROCESS_RARE_LEVEL : 1, slot: null };
   return { state: { ...spent, enhancers: [...spent.enhancers, enhancer] }, enhancer };
 }
 
@@ -3170,7 +3174,7 @@ export async function request<T>(method: 'GET' | 'POST', path: string, body?: un
 
 ```ts
 // apps/client/src/store.ts
-import { applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
+import { OFFLINE_TAP_BACKLOG, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
 import { request } from './api';
 
 type Listener = (player: PlayerState) => void;
@@ -3219,14 +3223,14 @@ class Store {
     this.timer = null;
     if (this.flushing || this.pendingTaps === 0) return;
     this.flushing = true;
-    const taps = Math.min(this.pendingTaps, 300);
+    const taps = Math.min(this.pendingTaps, OFFLINE_TAP_BACKLOG);
     this.pendingTaps -= taps;
     try {
       const data = await request<{ player: PlayerState; drops: TapDrop[] }>('POST', '/api/mine', { taps });
       this.drops = data.drops;
       this.setPlayer(data.player);
     } catch {
-      this.pendingTaps = Math.min(this.pendingTaps + taps, 300);
+      this.pendingTaps = Math.min(this.pendingTaps + taps, OFFLINE_TAP_BACKLOG);
     } finally {
       this.flushing = false;
       if (this.pendingTaps > 0) this.timer = window.setTimeout(() => void this.flush(), 2000);
@@ -3476,7 +3480,7 @@ export class MineScene extends Phaser.Scene {
 - [ ] **Step 3: Написать `apps/client/src/ui/hud.ts`**
 
 ```ts
-import { energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
+import { ORE_LEVELS, energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
 import { store } from '../store';
 import { COLOR_NAMES, formatNumber, formatTime } from './format';
 
@@ -3489,7 +3493,7 @@ export function setNextChipWar(at: number): void {
 export function renderHud(root: HTMLElement): void {
   const player = store.player;
   if (!player) return;
-  const level = Math.min(player.drill + 1, 5) as OreLevel;
+  const level = Math.min(player.drill + 1, ORE_LEVELS.length) as OreLevel;
   const full = storageUsed(player) >= storageCapacity(player);
   root.innerHTML = `
     <div class="hud">
