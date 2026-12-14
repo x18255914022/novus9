@@ -32,7 +32,7 @@ export const STRUCTURE_COLOR: Record<StructureId, BaseColor> = {
   comm: 'green',
   teleport: 'red'
 };
-/** Индекс = целевой уровень сооружения. Руда требуется уровня (целевой − 1). */
+/** Индекс = текущий уровень сооружения. Руда требуется того же уровня, что и текущий. */
 export const STRUCTURE_COST = [0, 100, 150, 200, 250];
 export const STORAGE_CAPACITY = [0, 500, 1000, 2000, 4000, 8000];
 export const REACTOR_GEN = [0, 1, 2, 4, 8, 16];
@@ -82,6 +82,8 @@ export const FACTION_NAMES: Record<FactionId, string> = {
 };
 
 export const CONTRIBUTION_RATE = 0.1;
+export const MIN_CONTRIBUTION_PER_SEND = 1;
+export const PROCESS_RARE_LEVEL = 2;
 export const CHIPWAR_HOUR_UTC = 17;
 export const CHIPWAR_MINUTE_UTC = 0;
 export const DEPOSIT_WINDOW_MS = 3 * 3600 * 1000;
