@@ -3948,31 +3948,43 @@ export interface FreeArea {
 }
 
 let current: FreeArea | null = null;
+let root: HTMLElement | null = null;
 
 export function freeArea(): FreeArea {
   return current ?? { top: 64, bottom: window.innerHeight * 0.7 };
+}
+
+function measure(element: HTMLElement): FreeArea {
+  const chips = element.querySelector('.hud-top');
+  const quota = element.querySelector('.hud-quota');
+  return {
+    top: chips ? chips.getBoundingClientRect().bottom : 64,
+    bottom: quota ? quota.getBoundingClientRect().top : window.innerHeight - 56
+  };
 }
 
 /**
  * Вызывается из renderHud после отрисовки: сообщает сцене, где кончается HUD.
  * Событие отправляется только когда границы изменились.
  */
-export function publishFreeArea(root: HTMLElement): void {
-  const chips = root.querySelector('.hud-top');
-  const quota = root.querySelector('.hud-quota');
-  const top = chips ? chips.getBoundingClientRect().bottom : 64;
-  const bottom = quota ? quota.getBoundingClientRect().top : window.innerHeight - 56;
+export function publishFreeArea(element: HTMLElement): void {
+  root = element;
+  const { top, bottom } = measure(element);
   if (current && Math.abs(top - current.top) < 1 && Math.abs(bottom - current.bottom) < 1) return;
   current = { top, bottom };
   document.dispatchEvent(new CustomEvent('novus:layout'));
 }
+
+// Панель квоты прижата к низу, поэтому при изменении размера окна её границы сдвигаются
+// без перерисовки HUD. Публикуем область заново, чтобы сцена пересчитала раскладку на resize.
+window.addEventListener('resize', () => {
+  if (root?.isConnected) publishFreeArea(root);
+});
 ```
 
 - [ ] **Step 2: Написать `apps/client/src/scenes/MineScene.ts`**
 
 ```ts
-import Phaser from 'phaser';
-import type { TapDrop } from '@novus/shared';
 import Phaser from 'phaser';
 import type { TapDrop } from '@novus/shared';
 import { ASSETS } from '../assets';
@@ -4881,7 +4893,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const CHROME = '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
+const CHROME = process.env.CHROMIUM_PATH ?? '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
 const PORT = 3999;
 const BASE = `http://localhost:${PORT}`;
 
@@ -4892,7 +4904,8 @@ function wait(ms) {
 async function main() {
   if (!existsSync('apps/client/dist/index.html')) throw new Error('сначала выполните npm run build');
   const server = spawn('npx', ['tsx', 'apps/server/src/index.ts'], {
-    env: { ...process.env, PORT: String(PORT), DB_PATH: ':memory:' },
+    // Вход без подписи платформы включается только здесь: без него /api/auth ответит 401.
+    env: { ...process.env, PORT: String(PORT), DB_PATH: ':memory:', ALLOW_DEV_AUTH: '1' },
     stdio: 'inherit'
   });
   try {
@@ -4904,7 +4917,13 @@ async function main() {
       await page.getByRole('button', { name: 'Кристалл' }).click();
       await page.waitForSelector('.quota-row');
       const before = await page.locator('.hud-quota').innerText();
-      for (let i = 0; i < 12; i++) await page.mouse.click(viewport.width * 0.5, viewport.height * 0.47);
+      // Центральная жила лежит в середине свободной области между чипами и панелью квоты (см. ui/layout.ts).
+      const vein = await page.evaluate(() => {
+        const chips = document.querySelector('.hud-top').getBoundingClientRect();
+        const quota = document.querySelector('.hud-quota').getBoundingClientRect();
+        return { x: window.innerWidth / 2, y: (chips.bottom + quota.top) / 2 };
+      });
+      for (let i = 0; i < 12; i++) await page.mouse.click(vein.x, vein.y);
       await wait(1500);
       const after = await page.locator('.hud-quota').innerText();
       if (before === after) throw new Error(`счётчики не изменились при ${viewport.width}x${viewport.height}`);
@@ -4932,29 +4951,30 @@ main().catch((error) => {
 
 ```ts
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 
-const dist = resolve('apps/client/dist');
+// Путь считается от файла, а не от рабочего каталога: сервер можно запускать откуда угодно.
+const dist = fileURLToPath(new URL('../../client/dist', import.meta.url));
 if (existsSync(dist)) {
   app.use(express.static(dist));
-  app.get('/', (_req, res) => res.sendFile(resolve(dist, 'index.html')));
+  app.get('/', (_req, res) => res.sendFile(fileURLToPath(new URL('index.html', new URL('../../client/dist/', import.meta.url)))));
 }
 ```
 
 - [ ] **Step 3: Запустить прогон**
 
 Run: `npm run build && NODE_PATH=/usr/local/lib/node_modules npm run e2e`
-Expected: `e2e ok`, два скриншота в `apps/server/test/e2e/`.
+Expected: `e2e ok`, два скриншота в `apps/server/test/e2e/` (в `.gitignore` добавить `apps/server/test/e2e/*.png`, чтобы скриншоты не попадали в коммит).
 
 - [ ] **Step 4: Написать `README.md`**
 
-Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`, `ALLOW_DEV_AUTH` — вход без подписи платформы, включать только при локальной разработке), публикация в VK Mini Apps и Telegram WebApp (загрузка `apps/client/dist` и адрес сервера), настройка чисел в `shared/src/config.ts`.
+Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e` — для e2e нужен `NODE_PATH` с глобальным Playwright и при необходимости `CHROMIUM_PATH`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`, `ALLOW_DEV_AUTH` — вход без подписи платформы, включать только при локальной разработке), публикация в VK Mini Apps и Telegram WebApp: игра отдаётся тем же сервером, что и API (относительные пути `/api` и `/ws`), поэтому в настройках мини-приложения и Web App указывается HTTPS-адрес сервера; отдельный статический хостинг `dist` потребовал бы CORS и абсолютного адреса API — в MVP не поддерживается; настройка чисел в `shared/src/config.ts`.
 
 - [ ] **Step 5: Коммит**
 
 ```bash
-git add README.md apps/server
+git add README.md apps/server .gitignore
 git commit -m "feat: browser smoke test, static hosting and readme"
 ```
 
