@@ -1,0 +1,32 @@
+:root {
+  --bg: #0b0f1a;
+  --panel: #141b2d;
+  --line: #2a3550;
+  --text: #e6ecff;
+  --dim: #8b97b8;
+  --red: #ff5a4f;
+  --blue: #4fa8ff;
+  --green: #4fe38a;
+  --black: #a9b4d0;
+  --rare: #ffd24f;
+  --accent: #5ce1ff;
+  --font: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  overflow: hidden;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app { position: fixed; inset: 0; display: flex; justify-content: center; }
+#stage { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ui { position: absolute; inset: 0; display: flex; flex-direction: column; pointer-events: none; }
+#ui > * { pointer-events: auto; }
