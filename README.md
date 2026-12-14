@@ -85,18 +85,28 @@ npm run build && ALLOW_DEV_AUTH=1 npm run dev:server   # http://localhost:3000
 
 `npm run e2e` запускает `apps/server/test/e2e/smoke.mjs`: поднимает сервер на порту 3999 с
 базой `:memory:` и `ALLOW_DEV_AUTH=1`, открывает игру в headless Chromium и для трёх экранов
-(360×640, 360×700, 430×932) проверяет, что после входа за фракцию счётчики квоты меняются от
-тапов, открывается экран «База», а панель квоты не перекрывает ни одну жилу. Скриншоты ложатся
-в `apps/server/test/e2e/` и не коммитятся.
+(360×640, 360×700, 430×932) после входа за фракцию делает 12 тапов по жиле, перезагружает
+страницу и сверяет квоту с состоянием, которое вернул сервер: сумма добычи в пяти строках панели
+должна вырасти. Затем открывается экран «База», а панель квоты не должна перекрывать ни одну
+жилу. Скриншоты ложатся в `apps/server/test/e2e/` и не коммитятся.
 
-В этом окружении Playwright установлен глобально, поэтому нужен `NODE_PATH`:
+Playwright не входит в зависимости проекта: на чистой машине его нужно поставить и скачать браузер.
+
+```bash
+npm i -D playwright && npx playwright install chromium
+npm run build && npm run e2e
+```
+
+В этой песочнице Playwright уже установлен глобально, поэтому вместо установки нужен `NODE_PATH`:
 
 ```bash
 npm run build && NODE_PATH=/usr/local/lib/node_modules npm run e2e
 ```
 
-Путь к Chromium по умолчанию — `/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`;
-другой бинарь задаётся через `CHROMIUM_PATH`.
+Smoke-тест запускает браузер с явным `executablePath`: по умолчанию это
+`/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome` (путь этой песочницы), на другой
+машине путь задаётся через `CHROMIUM_PATH`, например
+`CHROMIUM_PATH="$(ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -1)"`.
 
 ## Переменные окружения
 
@@ -150,7 +160,9 @@ CORS и абсолютный адрес API, а клиент собираетс�
 сервера, поэтому после правки пересоберите клиент и перезапустите сервер; тесты
 `shared/test/config.test.ts` держат формы таблиц и квоту уровня под контролем.
 
-Настройки окружения (порт, база, секреты платформ) — в `apps/server/src/config.ts`.
+`PORT` и `DB_PATH` читаются в `apps/server/src/index.ts`; секреты платформ (`TG_BOT_TOKEN`,
+`VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`) и `ALLOW_DEV_AUTH` собирает
+`apps/server/src/config.ts`.
 
 ## Арт
 
