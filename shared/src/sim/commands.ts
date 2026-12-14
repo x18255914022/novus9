@@ -65,23 +65,36 @@ export function acceptCommand(state: PlayerState, id: string, now: number): Play
   };
 }
 
-function delta(prev: PlayerState, next: PlayerState, key: string): number {
-  return (next.mined[key] ?? 0) - (prev.mined[key] ?? 0);
+/** Ключ источника прогресса: переработка, сдача или конкретная руда. */
+function poolKey(command: Command): string {
+  if (command.kind === 'process') return 'process';
+  if (command.kind === 'deposit') return 'deposit';
+  const color = command.kind === 'mineRare' ? 'rare' : command.color;
+  return `mined:${oreKey(command.oreLevel ?? 1, color ?? 'rare')}`;
 }
 
-/** Начисляет прогресс принятым приказам по разнице между двумя состояниями. */
+/**
+ * Начисляет прогресс принятым приказам по разнице между двумя состояниями.
+ * Каждая единица прироста считается один раз: приказы одного вида делят прирост
+ * в порядке списка, приказы разных видов и разной руды не мешают друг другу.
+ */
 export function trackProgress(prev: PlayerState, next: PlayerState): PlayerState {
   if (next.commands.length === 0) return next;
-  const processedDelta = next.processed - prev.processed;
-  const depositedDelta = next.deposited - prev.deposited;
+  const pools = new Map<string, number>();
+  pools.set('process', Math.max(0, next.processed - prev.processed));
+  pools.set('deposit', Math.max(0, next.deposited - prev.deposited));
+  for (const key of new Set([...Object.keys(prev.mined), ...Object.keys(next.mined)])) {
+    const amount = (next.mined[key] ?? 0) - (prev.mined[key] ?? 0);
+    if (amount > 0) pools.set(`mined:${key}`, amount);
+  }
   const commands = next.commands.map((command) => {
     if (!command.accepted) return command;
-    let gain = 0;
-    if (command.kind === 'process') gain = processedDelta;
-    else if (command.kind === 'deposit') gain = depositedDelta;
-    else if (command.kind === 'mineRare') gain = delta(prev, next, oreKey(command.oreLevel ?? 1, 'rare'));
-    else if (command.color) gain = delta(prev, next, oreKey(command.oreLevel ?? 1, command.color));
-    return { ...command, progress: Math.min(command.target, command.progress + Math.max(0, gain)) };
+    const key = poolKey(command);
+    const available = pools.get(key) ?? 0;
+    const gain = Math.min(available, command.target - command.progress);
+    if (gain <= 0) return command;
+    pools.set(key, available - gain);
+    return { ...command, progress: command.progress + gain };
   });
   return { ...next, commands };
 }
