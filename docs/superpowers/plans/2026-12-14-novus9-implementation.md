@@ -3898,12 +3898,12 @@ git commit -m "feat: client scaffold with platform adapter, api client and state
 ### Task 12: Клиент — сцена шахты и HUD
 
 **Files:**
-- Create: `apps/client/src/scenes/MineScene.ts`, `apps/client/src/ui/hud.ts`, `apps/client/src/ui/format.ts`, `apps/client/src/assets.ts`
+- Create: `apps/client/src/scenes/MineScene.ts`, `apps/client/src/ui/hud.ts`, `apps/client/src/ui/format.ts`, `apps/client/src/ui/layout.ts`, `apps/client/src/assets.ts`
 - Modify: `apps/client/src/main.ts`, `apps/client/src/styles.css`
 
 **Interfaces:**
 - Consumes: `store` (Task 11), `@novus/shared` (`quotaProgress`, `storageUsed`, `storageCapacity`, `energyCapacity`).
-- Produces: `renderHud(root)`, `setNextChipWar(at)`, `formatNumber(n)`, `formatTime(ms)`, `COLOR_NAMES`, `ASSETS`, класс `MineScene`.
+- Produces: `renderHud(root)`, `setNextChipWar(at)`, `formatNumber(n)`, `formatTime(ms)`, `levelBadge(level)`, `COLOR_NAMES`, `ASSETS`, `freeArea()`, `publishFreeArea(root)`, класс `MineScene`.
 
 - [ ] **Step 1: Написать `apps/client/src/ui/format.ts` и `apps/client/src/assets.ts`**
 
@@ -3939,19 +3939,58 @@ export function levelBadge(level: number): string {
 export const ASSETS: Record<string, string> = {};
 ```
 
+```ts
+// apps/client/src/ui/layout.ts
+/** Свободная область сцены: между верхними чипами HUD и панелью квоты. */
+export interface FreeArea {
+  top: number;
+  bottom: number;
+}
+
+let current: FreeArea | null = null;
+
+export function freeArea(): FreeArea {
+  return current ?? { top: 64, bottom: window.innerHeight * 0.7 };
+}
+
+/**
+ * Вызывается из renderHud после отрисовки: сообщает сцене, где кончается HUD.
+ * Событие отправляется только когда границы изменились.
+ */
+export function publishFreeArea(root: HTMLElement): void {
+  const chips = root.querySelector('.hud-top');
+  const quota = root.querySelector('.hud-quota');
+  const top = chips ? chips.getBoundingClientRect().bottom : 64;
+  const bottom = quota ? quota.getBoundingClientRect().top : window.innerHeight - 56;
+  if (current && Math.abs(top - current.top) < 1 && Math.abs(bottom - current.bottom) < 1) return;
+  current = { top, bottom };
+  document.dispatchEvent(new CustomEvent('novus:layout'));
+}
+```
+
 - [ ] **Step 2: Написать `apps/client/src/scenes/MineScene.ts`**
 
 ```ts
 import Phaser from 'phaser';
 import type { TapDrop } from '@novus/shared';
+import Phaser from 'phaser';
+import type { TapDrop } from '@novus/shared';
 import { ASSETS } from '../assets';
 import type { Platform } from '../platform';
 import { store } from '../store';
+import { freeArea } from '../ui/layout';
 
 const ORE_COLORS = { red: 0xff5a4f, blue: 0x4fa8ff, green: 0x4fe38a, black: 0x8b97b8, rare: 0xffd24f };
 
+/** Жилы относительно центра и радиуса астероида: [x, y] в долях радиуса. */
+const SPOTS = [
+  [-0.33, -0.54], [0.28, -0.74], [0, 0], [-0.47, 0.39], [0.44, 0.35], [-0.14, 0.84], [0.22, 0.94]
+];
+
 export class MineScene extends Phaser.Scene {
   private readonly veins: Phaser.GameObjects.Arc[] = [];
+  private asteroid: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image | null = null;
+  private readonly onLayout = () => this.layout();
 
   constructor(private readonly platform: Platform) {
     super('mine');
@@ -3962,24 +4001,47 @@ export class MineScene extends Phaser.Scene {
   }
 
   create(): void {
-    const { width, height } = this.scale;
+    this.layout();
+    document.addEventListener('novus:layout', this.onLayout);
+    this.scale.on('resize', this.onLayout);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      document.removeEventListener('novus:layout', this.onLayout);
+      this.scale.off('resize', this.onLayout);
+    });
+  }
+
+  /**
+   * Поле рисуется в свободной области между чипами и панелью квоты. Высота панели
+   * меняется (кнопка «Принять бур», предупреждение о полном хранилище), поэтому раскладка
+   * пересчитывается по событию novus:layout и при изменении размера окна.
+   */
+  private layout(): void {
+    const { width } = this.scale;
+    const { top, bottom } = freeArea();
+    const veinRadius = width * 0.045;
+    const radius = Math.max(width * 0.2, Math.min(width * 0.36, (bottom - top) / 2 - veinRadius - 6));
+    const centerX = width / 2;
+    const centerY = (top + bottom) / 2;
+
+    this.asteroid?.destroy();
+    this.asteroid = null;
+    for (const vein of this.veins) vein.destroy();
+    this.veins.length = 0;
+
     if (this.textures.exists('asteroid')) {
-      this.add.image(width / 2, height * 0.45, 'asteroid').setDisplaySize(width * 0.9, width * 0.9);
+      this.asteroid = this.add.image(centerX, centerY, 'asteroid').setDisplaySize(radius * 2, radius * 2);
     } else {
-      this.drawAsteroid(width / 2, height * 0.45, width * 0.36);
+      this.asteroid = this.drawAsteroid(centerX, centerY, radius);
     }
-    const spots = [
-      [0.38, 0.36], [0.6, 0.32], [0.5, 0.47], [0.33, 0.55], [0.66, 0.54], [0.45, 0.64], [0.58, 0.66]
-    ];
-    for (const [fx, fy] of spots) {
-      const vein = this.add.circle(width * fx, height * fy, width * 0.045, 0x1b2440).setInteractive({ useHandCursor: true });
+    for (const [sx, sy] of SPOTS) {
+      const vein = this.add.circle(centerX + sx * radius, centerY + sy * radius, veinRadius, 0x1b2440).setInteractive({ useHandCursor: true });
       vein.setStrokeStyle(2, 0x5ce1ff, 0.7);
       vein.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.hit(vein, pointer));
       this.veins.push(vein);
     }
   }
 
-  private drawAsteroid(x: number, y: number, radius: number): void {
+  private drawAsteroid(x: number, y: number, radius: number): Phaser.GameObjects.Graphics {
     const graphics = this.add.graphics();
     graphics.fillStyle(0x2a3350, 1);
     graphics.fillCircle(x, y, radius);
@@ -3987,6 +4049,7 @@ export class MineScene extends Phaser.Scene {
     graphics.fillCircle(x - radius * 0.2, y + radius * 0.15, radius * 0.55);
     graphics.lineStyle(3, 0x3d4a70, 1);
     graphics.strokeCircle(x, y, radius);
+    return graphics;
   }
 
   private hit(vein: Phaser.GameObjects.Arc, pointer: Phaser.Input.Pointer): void {
@@ -4036,6 +4099,7 @@ export class MineScene extends Phaser.Scene {
 import { ORE_LEVELS, energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
 import { store } from '../store';
 import { COLOR_NAMES, formatNumber, formatTime, levelBadge } from './format';
+import { publishFreeArea } from './layout';
 
 let nextChipWarAt = Date.now() + 3600_000;
 
@@ -4073,6 +4137,7 @@ export function renderHud(root: HTMLElement): void {
   root.querySelector('[data-action="desant"]')?.addEventListener('click', () => {
     document.dispatchEvent(new CustomEvent('novus:open', { detail: 'desant' }));
   });
+  publishFreeArea(root);
 }
 ```
 
@@ -4251,12 +4316,12 @@ git commit -m "feat: mine scene with veins, tap handling and quota hud"
 ### Task 13: Клиент — экраны База, Бур, Связь, Профиль, Высадка
 
 **Files:**
-- Create: `apps/client/src/ui/tabs.ts`, `apps/client/src/ui/screens.ts`, `apps/client/src/ui/nav.ts`
+- Create: `apps/client/src/live.ts`, `apps/client/src/ui/tabs.ts`, `apps/client/src/ui/screens.ts`, `apps/client/src/ui/nav.ts`
 - Modify: `apps/client/src/main.ts`, `apps/client/src/styles.css`
 
 **Interfaces:**
 - Consumes: `store`, `request` (Task 11), `hud` (Task 12), симулятор из `@novus/shared`.
-- Produces: `mountScreens(root)` — нижняя навигация и переключение экранов; `renderScreen(tab, root)`.
+- Produces: `mountScreens(root)` — нижняя навигация и переключение экранов; `renderScreen(tab, root)`; `connectLive(onChipWar): () => void` — подписка на `/ws`.
 
 - [ ] **Step 1: Написать `apps/client/src/ui/tabs.ts`**
 
@@ -4304,7 +4369,9 @@ import {
   ALL_COLORS,
   COMMAND_ENERGY_COST,
   COMM_SLOTS,
+  FACTION_NAMES,
   ORE_LEVELS,
+  SEASON_DRILL5_TARGET,
   REACTOR_CAPACITY,
   REACTOR_GEN,
   STORAGE_CAPACITY,
@@ -4312,6 +4379,7 @@ import {
   TELEPORT_MAX_SEND,
   slotCount,
   upgradeCost,
+  type FactionId,
   type OreColor,
   type OreLevel,
   type PlayerState,
@@ -4321,6 +4389,23 @@ import { request } from '../api';
 import { store } from '../store';
 import { COLOR_NAMES, formatTime, levelBadge } from './format';
 import { COMMAND_KIND_NAMES, ENHANCER_NAMES, factionName, factionWeapons, structureList, type TabId } from './tabs';
+
+interface FactionRow {
+  id: FactionId;
+  pot: number;
+  seasonScore: number;
+  drill5Count: number;
+}
+
+interface RankRow {
+  faction: FactionId;
+  place: number;
+  score: number;
+  multiplier: number;
+}
+
+/** Номер последнего рендера: устаревший ответ не должен перерисовывать экран. */
+let renderSeq = 0;
 
 function structureEffect(player: PlayerState, id: StructureId, level: number): string {
   if (id === 'storage') return `вместимость ${STORAGE_CAPACITY[level]}`;
@@ -4396,6 +4481,16 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
     return `
       <h2>${player.name}</h2>
       <div class="card">Фракция: ${factionName(player)}<br/>Вклад: ${player.contribution}<br/>Отправлено руды: ${player.deposited}</div>
+      <h3>Фракции</h3>
+      ${extra.factions
+        ? extra.factions
+            .map((f: FactionRow) => {
+              const rank = extra.ranking.find((r: RankRow) => r.faction === f.id);
+              return `<div class="card${f.id === player.faction ? ' mine' : ''}"><b>${FACTION_NAMES[f.id]}</b>${rank ? ` · ${rank.place} место` : ''}
+                <div class="dim">Сезонный зачёт: ${f.seasonScore} · котёл: ${f.pot} · буров 5 ур.: ${f.drill5Count}/${SEASON_DRILL5_TARGET}</div></div>`;
+            })
+            .join('')
+        : '<div class="dim">Нет данных</div>'}
       <h3>Оружие</h3>
       ${factionWeapons(player)
         .map(
@@ -4416,6 +4511,15 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
     return `
       <h2>Высадка</h2>
       <div class="card">Место фракции: <b>${extra.place ?? '—'}</b><br/>Множитель стартовых ресурсов: <b>×${extra.multiplier ?? 1}</b><br/>${extra.final ? 'Сезон завершён — жетон финальный' : 'Сезон идёт — жетон обновится после следующей ЧВ'}</div>
+      <div class="card"><div class="dim">Отставание от следующего места</div><b>${extra.gapText ?? '—'}</b></div>
+      <div class="card"><div class="dim">Прогресс сезона: игроки с буром 5</div>
+        ${(extra.factions ?? [])
+          .map(
+            (f: FactionRow) =>
+              `<div class="quota-row"><span>${FACTION_NAMES[f.id]}</span><i class="bar"><i style="width:${Math.min(100, (f.drill5Count / SEASON_DRILL5_TARGET) * 100)}%"></i></i><b>${f.drill5Count}/${SEASON_DRILL5_TARGET}</b></div>`
+          )
+          .join('')}
+      </div>
       <div class="card"><div class="dim">Жетон десанта</div><textarea readonly id="desant-token">${extra.token ?? ''}</textarea></div>
       ${extra.secondGameUrl ? `<a class="button" href="${extra.secondGameUrl}">Перейти во вторую игру</a>` : '<div class="dim">Вторая игра ещё не открыта</div>'}`;
   }
@@ -4426,7 +4530,13 @@ function html(player: PlayerState, tab: TabId, extra: Record<string, any>): stri
 export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void> {
   const player = store.player;
   if (!player || tab === 'mine') return;
+  const seq = ++renderSeq;
   const extra: Record<string, any> = {};
+  if (tab === 'profile' || tab === 'desant') {
+    const faction = await request<{ factions: FactionRow[]; ranking: RankRow[] }>('GET', '/api/faction');
+    extra.factions = faction.factions;
+    extra.ranking = faction.ranking;
+  }
   if (tab === 'base') {
     const season = await request<{ depositOpen: boolean }>('GET', '/api/season');
     extra.depositOpen = season.depositOpen;
@@ -4443,8 +4553,17 @@ export async function renderScreen(tab: TabId, root: HTMLElement): Promise<void>
       extra.multiplier = desant.multiplier;
       extra.final = desant.final;
       extra.secondGameUrl = desant.secondGameUrl;
+      const mine = extra.ranking.find((r: RankRow) => r.faction === player.faction);
+      const above = mine ? extra.ranking.find((r: RankRow) => r.place === mine.place - 1) : undefined;
+      extra.gapText = !mine || !above
+        ? 'Фракция лидирует'
+        : above.score > mine.score
+          ? `${above.score - mine.score} руды до ${above.place} места`
+          : 'Равный зачёт — место решают буры 5 и время';
     }
   }
+  // Пока летел ответ, экран могли переключить или обновить ещё раз: устаревший ответ не рисуем.
+  if (seq !== renderSeq) return;
   root.dataset.tab = tab;
   root.innerHTML = html(player, tab, extra);
   bind(root, tab);
@@ -4502,9 +4621,63 @@ function bind(root: HTMLElement, tab: TabId): void {
 }
 ```
 
+- [ ] **Step 2a: Написать `apps/client/src/live.ts`**
+
+Сервер шлёт в `/ws` два вида сообщений: `{ type: 'faction', faction, pot }` после каждой
+отправки руды и `{ type: 'chipwar', ranking }` после ЧВ. Клиент не считает прогресс:
+получив сообщение, он перерисовывает открытый экран, а после ЧВ переставляет таймер.
+
+```ts
+// apps/client/src/live.ts
+export const LIVE_EVENT = 'novus:live';
+
+export interface LiveMessage {
+  type: 'faction' | 'chipwar';
+  faction?: string;
+  pot?: number;
+  ranking?: unknown[];
+}
+
+/**
+ * Подключается к /ws и переподключается через 5 секунд после обрыва.
+ * Возвращает функцию, которая закрывает соединение.
+ */
+export function connectLive(onChipWar: () => void): () => void {
+  let socket: WebSocket | null = null;
+  let retry: number | null = null;
+  let closed = false;
+
+  const open = () => {
+    if (closed) return;
+    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    socket.addEventListener('message', (event) => {
+      let message: LiveMessage;
+      try {
+        message = JSON.parse(String(event.data)) as LiveMessage;
+      } catch {
+        return;
+      }
+      if (message.type === 'chipwar') onChipWar();
+      document.dispatchEvent(new CustomEvent(LIVE_EVENT, { detail: message }));
+    });
+    socket.addEventListener('close', () => {
+      if (!closed) retry = window.setTimeout(open, 5000);
+    });
+  };
+  open();
+
+  return () => {
+    closed = true;
+    if (retry !== null) window.clearTimeout(retry);
+    socket?.close();
+  };
+}
+```
+
 - [ ] **Step 3: Написать `apps/client/src/ui/nav.ts` и подключить его в `main.ts`**
 
 ```ts
+import { LIVE_EVENT } from '../live';
 import { renderScreen } from './screens';
 import { TABS, type TabId } from './tabs';
 
@@ -4515,24 +4688,48 @@ export function mountScreens(root: HTMLElement): void {
   nav.className = 'nav';
   nav.innerHTML = TABS.map((tab) => `<button data-tab="${tab.id}">${tab.label}</button>`).join('');
 
+  let current: TabId = 'mine';
   const open = (tab: TabId) => {
+    current = tab;
     if (tab === 'mine') {
       panel.classList.remove('open');
       return;
     }
     panel.classList.add('open');
-    void renderScreen(tab, panel);
+    void renderScreen(tab, panel).catch(() => {});
   };
 
   nav.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
     button.addEventListener('click', () => open(button.dataset.tab as TabId));
   });
   document.addEventListener('novus:open', (event) => open((event as CustomEvent<TabId>).detail));
+  // Котёл и рейтинг меняются на сервере: перерисовываем открытый экран.
+  document.addEventListener(LIVE_EVENT, () => {
+    if (current !== 'mine') void renderScreen(current, panel).catch(() => {});
+  });
   root.append(panel, nav);
 }
 ```
 
-В `apps/client/src/main.ts` добавить импорт `import { mountScreens } from './ui/nav';` и вызвать `mountScreens(ui);` в `startGame()` сразу после `ui.appendChild(hud);`.
+В `apps/client/src/main.ts` добавить импорты `import { connectLive } from './live';` и
+`import { mountScreens } from './ui/nav';`, вызвать `mountScreens(ui);` в `startGame()` сразу
+после `ui.appendChild(hud);`, а разовый запрос `/api/season` заменить на функцию
+`refreshSeason()` и подписку на WebSocket:
+
+```ts
+  const refreshSeason = () => {
+    void request<{ nextChipWarAt: number }>('GET', '/api/season')
+      .then((data) => {
+        chipWarAt = data.nextChipWarAt;
+        setNextChipWar(data.nextChipWarAt);
+      })
+      .catch(() => {});
+  };
+  refreshSeason();
+  connectLive(refreshSeason);
+```
+
+Сообщение `chipwar` приходит после каждой ЧВ: `refreshSeason` переставляет таймер на следующую ЧВ.
 
 - [ ] **Step 4: Добавить стили экранов в `styles.css`**
 
@@ -4551,6 +4748,7 @@ export function mountScreens(root: HTMLElement): void {
 .card.item.lvl-3 { border-color: var(--lvl-3); }
 .card.item.lvl-4 { border-color: var(--lvl-4); }
 .card.item.lvl-5 { border-color: var(--lvl-5); }
+.card.mine { border-color: var(--accent); }
 .card button { margin-top: 6px; margin-right: 6px; padding: 6px 10px; background: var(--line); color: var(--text); border: 0; border-radius: 6px; font-family: inherit; }
 .card button:disabled { opacity: 0.4; }
 .card select { background: #0b0f1a; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin-right: 6px; }
