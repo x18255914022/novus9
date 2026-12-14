@@ -2,11 +2,13 @@ import Phaser from 'phaser';
 import './styles.css';
 import type { FactionId, PlayerState } from '@novus/shared';
 import { request, setToken } from './api';
+import { connectLive } from './live';
 import { detect } from './platform';
 import { MineScene } from './scenes/MineScene';
 import { store } from './store';
 import { formatTime } from './ui/format';
 import { renderHud, setNextChipWar } from './ui/hud';
+import { mountScreens } from './ui/nav';
 
 const platform = detect();
 platform.ready();
@@ -37,6 +39,7 @@ function startGame(): void {
   const hud = document.createElement('div');
   hud.className = 'hud-root';
   ui.appendChild(hud);
+  mountScreens(ui);
   store.subscribe(() => renderHud(hud));
   renderHud(hud);
   new Phaser.Game({
@@ -50,12 +53,16 @@ function startGame(): void {
     const timer = document.getElementById('chipwar-timer');
     if (timer) timer.textContent = formatTime(chipWarAt - Date.now());
   }, 1000);
-  void request<{ nextChipWarAt: number }>('GET', '/api/season')
-    .then((data) => {
-      chipWarAt = data.nextChipWarAt;
-      setNextChipWar(data.nextChipWarAt);
-    })
-    .catch(() => {});
+  const refreshSeason = () => {
+    void request<{ nextChipWarAt: number }>('GET', '/api/season')
+      .then((data) => {
+        chipWarAt = data.nextChipWarAt;
+        setNextChipWar(data.nextChipWarAt);
+      })
+      .catch(() => {});
+  };
+  refreshSeason();
+  connectLive(refreshSeason);
 }
 
 async function boot(): Promise<void> {
