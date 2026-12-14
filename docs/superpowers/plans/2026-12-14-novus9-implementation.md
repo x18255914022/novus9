@@ -2270,6 +2270,7 @@ import { mulberry32 } from '@novus/shared';
 import { createApp } from '../src/app';
 import { openDb } from '../src/db';
 import { TokenBucket } from '../src/limiter';
+import { load, playerIdByToken, save } from '../src/repo';
 
 function setup() {
   const db = openDb(':memory:');
@@ -2282,7 +2283,7 @@ function setup() {
     hub: { broadcast() {}, add() {} },
     limiter: new TokenBucket(20)
   });
-  return { app, tick: (ms: number) => { clock += ms; } };
+  return { app, db, tick: (ms: number) => { clock += ms; } };
 }
 
 async function login(app: any) {
@@ -2330,6 +2331,25 @@ describe('добыча', () => {
     const token = await login(app);
     const res = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 30 });
     expect(res.status).toBe(429);
+  });
+
+  it('ручные тапы продвигают принятый приказ', async () => {
+    const { app, db, tick } = setup();
+    const token = await login(app);
+    const state = load(db, playerIdByToken(db, token)!);
+    save(db, {
+      ...state,
+      commands: [
+        { id: 'c1', kind: 'mine', color: 'red', oreLevel: 1, target: 5, progress: 0, rewardContribution: 5, rewardEnergy: 100, expiresAt: 1_000_000, accepted: true }
+      ]
+    });
+    await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 20 });
+    tick(1000);
+    const res = await request(app).post('/api/mine').set('Authorization', `Bearer ${token}`).send({ taps: 20 });
+    expect(res.status).toBe(200);
+    const command = res.body.player.commands.find((c: { id: string }) => c.id === 'c1');
+    // 40 тапов руды +1 разных цветов: красной руды +1 точно больше нуля, приказ считает только её.
+    expect(command.progress).toBeGreaterThan(0);
   });
 
   it('после секунды ожидания лимит восстанавливается', async () => {
@@ -2388,7 +2408,7 @@ export function settle(state: PlayerState, now: number, rng: Rng): PlayerState {
 
 ```ts
 import express, { type Request, type Response } from 'express';
-import { MAX_TAP_BATCH, applyTap, rollTap, type PlayerState, type Rng, type TapDrop } from '@novus/shared';
+import { MAX_TAP_BATCH, applyTap, rollTap, syncPendingDrill, trackProgress, type PlayerState, type Rng, type TapDrop } from '@novus/shared';
 import { settle } from './actions';
 import { authenticate, type AuthPayload } from './auth';
 import type { ServerConfig } from './config';
@@ -2458,6 +2478,7 @@ export function createApp(ctx: AppContext): express.Express {
       res.status(429).json({ error: 'rate limit', allowed });
       return;
     }
+    const beforeTaps = state;
     const drops: TapDrop[] = [];
     for (let i = 0; i < allowed; i++) {
       const result = rollTap(state, ctx.rng);
@@ -2465,7 +2486,8 @@ export function createApp(ctx: AppContext): express.Express {
       drops.push(result.base);
       if (result.rare) drops.push(result.rare);
     }
-    state = settle(state, now, ctx.rng);
+    // Ручные тапы тоже продвигают принятые приказы: прирост считается от состояния до тапов.
+    state = syncPendingDrill(trackProgress(beforeTaps, state));
     save(ctx.db, state);
     res.json({ player: state, drops, accepted: allowed });
   });
