@@ -5220,7 +5220,7 @@ export function icon(key: string, size = 16): string {
 ```css
 .icon { image-rendering: pixelated; vertical-align: middle; margin-right: 4px; }
 /* Тост ничего не нажимает: он висит над навигацией 4 секунды и не должен перекрывать кнопки под ним. */
-.toast { pointer-events: none; }
+#ui > .toast { pointer-events: none; }
 .quota-row { grid-template-columns: 84px 1fr 64px; }
 .panel { background-size: cover; background-position: top center; background-repeat: no-repeat; image-rendering: pixelated; }
 .panel[data-tab="base"] .card { background: rgba(20, 27, 45, 0.86); }
@@ -5243,17 +5243,31 @@ Expected: без ошибок; в `apps/client/dist` один `index.html`, в �
 git add art apps/client .gitignore
 git commit -m "feat: generated pixel-art assets wired into the client"
 ```
+
 ---
 
 ### Task 15: Прогон в браузере, сборка и инструкция
 
 **Files:**
 - Create: `apps/server/test/e2e/smoke.mjs`, `README.md`
-- Modify: `apps/server/src/index.ts`
+- Modify: `apps/server/src/index.ts`, `apps/client/src/scenes/MineScene.ts`
 
 **Interfaces:**
 - Consumes: собранный клиент (`apps/client/dist`), сервер из Tasks 8–10.
 - Produces: `npm run e2e` — сценарий, который поднимает сервер, открывает игру в headless Chromium и проверяет цикл тапов.
+
+- [ ] **Step 0: Открыть положение жил для проверок**
+
+Высота панели квоты меняется вместе с HUD (кнопка «Принять бур», предупреждение о полном
+хранилище, иконки руды из Task 14), а ручной замер зазора был единственной защитой от
+перекрытия жил. Чтобы e2e проверял это сам, сцена публикует координаты жил на канвасе.
+
+В `apps/client/src/scenes/MineScene.ts`, в `layout()` после создания жил:
+
+```ts
+    // Координаты жил для браузерных проверок: e2e убеждается, что панель квоты их не перекрывает.
+    this.game.canvas.dataset.veins = JSON.stringify(this.veins.map((vein) => [Math.round(vein.x), Math.round(vein.y)]));
+```
 
 - [ ] **Step 1: Написать `apps/server/test/e2e/smoke.mjs`**
 
@@ -5283,11 +5297,18 @@ async function main() {
   try {
     await wait(2500);
     const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
-    for (const viewport of [{ width: 360, height: 640 }, { width: 430, height: 932 }]) {
+    for (const viewport of [{ width: 360, height: 640 }, { width: 360, height: 700 }, { width: 430, height: 932 }]) {
       const page = await browser.newPage({ viewport });
       await page.goto(BASE);
       await page.getByRole('button', { name: 'Кристалл' }).click();
       await page.waitForSelector('.quota-row');
+      // Ни одна жила не должна оказаться под панелью квоты: в точке жилы лежит канвас.
+      const covered = await page.evaluate(() => {
+        const canvas = document.getElementById('stage');
+        const veins = JSON.parse(canvas.dataset.veins ?? '[]');
+        return veins.filter(([x, y]) => document.elementFromPoint(x, y) !== canvas).length;
+      });
+      if (covered > 0) throw new Error(`панель квоты перекрывает жил: ${covered} при ${viewport.width}x${viewport.height}`);
       const before = await page.locator('.hud-quota').innerText();
       // Центральная жила лежит в середине свободной области между чипами и панелью квоты (см. ui/layout.ts).
       const vein = await page.evaluate(() => {
@@ -5337,7 +5358,7 @@ if (existsSync(dist)) {
 - [ ] **Step 3: Запустить прогон**
 
 Run: `npm run build && NODE_PATH=/usr/local/lib/node_modules npm run e2e`
-Expected: `e2e ok`, два скриншота в `apps/server/test/e2e/` (в `.gitignore` добавить `apps/server/test/e2e/*.png`, чтобы скриншоты не попадали в коммит).
+Expected: `e2e ok`, три скриншота в `apps/server/test/e2e/` (в `.gitignore` добавить `apps/server/test/e2e/*.png`, чтобы скриншоты не попадали в коммит).
 
 - [ ] **Step 4: Написать `README.md`**
 
