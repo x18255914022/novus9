@@ -1,6 +1,7 @@
 import { ORE_LEVELS, energyCapacity, quotaProgress, storageCapacity, storageUsed, type OreLevel } from '@novus/shared';
 import { store } from '../store';
 import { COLOR_NAMES, formatNumber, formatTime, levelBadge } from './format';
+import { publishFreeArea } from './layout';
 
 let nextChipWarAt = Date.now() + 3600_000;
 
@@ -38,4 +39,5 @@ export function renderHud(root: HTMLElement): void {
   root.querySelector('[data-action="desant"]')?.addEventListener('click', () => {
     document.dispatchEvent(new CustomEvent('novus:open', { detail: 'desant' }));
   });
+  publishFreeArea(root);
 }
