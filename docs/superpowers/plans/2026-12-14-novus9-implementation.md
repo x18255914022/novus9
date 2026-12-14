@@ -1297,9 +1297,9 @@ git commit -m "feat: enhancers — processing, merging, drill slots"
 
 ```ts
 import { describe, expect, it } from 'vitest';
-import { COMMAND_TTL_MS } from '../src/config';
+import { COMMAND_TARGET_RANGE, COMMAND_TTL_MS } from '../src/config';
 import { mulberry32 } from '../src/rng';
-import { acceptCommand, claimCommand, expireCommands, generateCommand, trackProgress } from '../src/sim/commands';
+import { acceptCommand, claimCommand, commandIntervalMs, commandSlots, expireCommands, generateCommand, trackProgress } from '../src/sim/commands';
 import { createPlayerState, oreKey } from '../src/sim/mining';
 import type { Command, PlayerState } from '../src/types';
 
@@ -1312,13 +1312,17 @@ describe('приказы', () => {
     const rng = mulberry32(11);
     for (let i = 0; i < 40; i++) {
       const command = generateCommand(player(), rng, 0, () => `c${i}`);
-      expect(command.target).toBeGreaterThan(0);
+      const [min, max] = COMMAND_TARGET_RANGE[command.kind];
+      expect(command.target).toBeGreaterThanOrEqual(min);
+      expect(command.target).toBeLessThanOrEqual(max);
       expect(command.rewardContribution).toBeGreaterThanOrEqual(1);
       expect(command.rewardEnergy).toBeGreaterThanOrEqual(50);
       expect(command.rewardEnergy).toBeLessThanOrEqual(300);
       expect(command.expiresAt).toBe(COMMAND_TTL_MS);
       expect(command.accepted).toBe(false);
     }
+    const later = generateCommand(player(), rng, 1_700_000_000, () => 'later');
+    expect(later.expiresAt).toBe(1_700_000_000 + COMMAND_TTL_MS);
   });
 
   it('приём стоит 20 энергии', () => {
@@ -1351,6 +1355,55 @@ describe('приказы', () => {
     const prev: PlayerState = { ...player(), commands: [command] };
     const next: PlayerState = { ...prev, mined: { [oreKey(1, 'red')]: 6 } };
     expect(trackProgress(prev, next).commands[0].progress).toBe(6);
+  });
+
+  it('одно действие не закрывает два приказа одного вида', () => {
+    const first: Command = {
+      id: 'c1',
+      kind: 'deposit',
+      color: null,
+      oreLevel: 1,
+      target: 100,
+      progress: 0,
+      rewardContribution: 5,
+      rewardEnergy: 100,
+      expiresAt: 1_000_000,
+      accepted: true
+    };
+    const second: Command = { ...first, id: 'c2', target: 500 };
+    const prev: PlayerState = { ...player(), deposited: 0, commands: [first, second] };
+    const next: PlayerState = { ...prev, deposited: 500 };
+    const tracked = trackProgress(prev, next);
+    // 500 единиц делятся по порядку списка: первый приказ закрыт, второй получает остаток 400.
+    expect(tracked.commands[0].progress).toBe(100);
+    expect(tracked.commands[1].progress).toBe(400);
+  });
+
+  it('прогресс по переработке и редкой руде', () => {
+    const process: Command = {
+      id: 'c1',
+      kind: 'process',
+      color: null,
+      oreLevel: 1,
+      target: 50,
+      progress: 0,
+      rewardContribution: 5,
+      rewardEnergy: 100,
+      expiresAt: 1_000_000,
+      accepted: true
+    };
+    const rare: Command = { ...process, id: 'c2', kind: 'mineRare', oreLevel: 2, target: 5 };
+    const prev: PlayerState = { ...player(), processed: 0, mined: {}, commands: [process, rare] };
+    const next: PlayerState = { ...prev, processed: 30, mined: { [oreKey(2, 'rare')]: 7 } };
+    const tracked = trackProgress(prev, next);
+    expect(tracked.commands[0].progress).toBe(30);
+    expect(tracked.commands[1].progress).toBe(5);
+  });
+
+  it('слоты и интервал зависят от уровня станции связи', () => {
+    const state = { ...player(), structures: { storage: 1, reactor: 1, comm: 3, teleport: 1 } };
+    expect(commandSlots(state)).toBe(3);
+    expect(commandIntervalMs(state)).toBe(15 * 60_000);
   });
 
   it('награда выдаётся один раз и только по выполненному приказу', () => {
@@ -1477,23 +1530,36 @@ export function acceptCommand(state: PlayerState, id: string, now: number): Play
   };
 }
 
-function delta(prev: PlayerState, next: PlayerState, key: string): number {
-  return (next.mined[key] ?? 0) - (prev.mined[key] ?? 0);
+/** Ключ источника прогресса: переработка, сдача или конкретная руда. */
+function poolKey(command: Command): string {
+  if (command.kind === 'process') return 'process';
+  if (command.kind === 'deposit') return 'deposit';
+  const color = command.kind === 'mineRare' ? 'rare' : command.color;
+  return `mined:${oreKey(command.oreLevel ?? 1, color ?? 'rare')}`;
 }
 
-/** Начисляет прогресс принятым приказам по разнице между двумя состояниями. */
+/**
+ * Начисляет прогресс принятым приказам по разнице между двумя состояниями.
+ * Каждая единица прироста считается один раз: приказы одного вида делят прирост
+ * в порядке списка, приказы разных видов и разной руды не мешают друг другу.
+ */
 export function trackProgress(prev: PlayerState, next: PlayerState): PlayerState {
   if (next.commands.length === 0) return next;
-  const processedDelta = next.processed - prev.processed;
-  const depositedDelta = next.deposited - prev.deposited;
+  const pools = new Map<string, number>();
+  pools.set('process', Math.max(0, next.processed - prev.processed));
+  pools.set('deposit', Math.max(0, next.deposited - prev.deposited));
+  for (const key of new Set([...Object.keys(prev.mined), ...Object.keys(next.mined)])) {
+    const amount = (next.mined[key] ?? 0) - (prev.mined[key] ?? 0);
+    if (amount > 0) pools.set(`mined:${key}`, amount);
+  }
   const commands = next.commands.map((command) => {
     if (!command.accepted) return command;
-    let gain = 0;
-    if (command.kind === 'process') gain = processedDelta;
-    else if (command.kind === 'deposit') gain = depositedDelta;
-    else if (command.kind === 'mineRare') gain = delta(prev, next, oreKey(command.oreLevel ?? 1, 'rare'));
-    else if (command.color) gain = delta(prev, next, oreKey(command.oreLevel ?? 1, command.color));
-    return { ...command, progress: Math.min(command.target, command.progress + Math.max(0, gain)) };
+    const key = poolKey(command);
+    const available = pools.get(key) ?? 0;
+    const gain = Math.min(available, command.target - command.progress);
+    if (gain <= 0) return command;
+    pools.set(key, available - gain);
+    return { ...command, progress: command.progress + gain };
   });
   return { ...next, commands };
 }
