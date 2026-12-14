@@ -1998,8 +1998,8 @@ git commit -m "feat: sqlite schema and player state repository"
 - Produces:
   - `ServerConfig { tgBotToken; vkAppSecret; desantSecret; secondGameUrl; allowDevAuth }`
   - `configFromEnv(env): ServerConfig`
-  - `verifyTelegram(initData, botToken): { id; name } | null`
-  - `verifyVk(params, secret): { id; name } | null`
+  - `verifyTelegram(initData, botToken, now): { id; name } | null` — `now` в миллисекундах
+  - `verifyVk(params, secret, now): { id; name } | null` — `now` в миллисекундах
   - `authenticate(db, config, payload, now): { token; state; isNew }`
 
 - [ ] **Step 1: Написать падающий тест `apps/server/test/auth.test.ts`**
