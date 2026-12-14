@@ -2008,10 +2008,12 @@ git commit -m "feat: sqlite schema and player state repository"
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { authenticate, verifyTelegram, verifyVk } from '../src/auth';
-import type { ServerConfig } from '../src/config';
+import { configFromEnv, type ServerConfig } from '../src/config';
 import { openDb } from '../src/db';
 
 const config: ServerConfig = { tgBotToken: 'bot-token', vkAppSecret: 'vk-secret', desantSecret: 'desant', secondGameUrl: '', allowDevAuth: true };
+/** Момент запуска в параметрах тестов (auth_date = vk_ts = 1700000000 с). */
+const NOW = 1_700_000_000_000;
 
 function telegramInitData(botToken: string, user: object, authDate = 1700000000): string {
   const fields = new URLSearchParams({ auth_date: String(authDate), query_id: 'q1', user: JSON.stringify(user) });
@@ -2025,12 +2027,17 @@ function telegramInitData(botToken: string, user: object, authDate = 1700000000)
 describe('telegram', () => {
   it('принимает корректную подпись', () => {
     const initData = telegramInitData(config.tgBotToken, { id: 42, first_name: 'Иван', last_name: 'Петров' });
-    expect(verifyTelegram(initData, config.tgBotToken)).toEqual({ id: '42', name: 'Иван Петров' });
+    expect(verifyTelegram(initData, config.tgBotToken, NOW)).toEqual({ id: '42', name: 'Иван Петров' });
   });
 
   it('отклоняет чужую подпись', () => {
     const initData = telegramInitData('other-token', { id: 42, first_name: 'Иван' });
-    expect(verifyTelegram(initData, config.tgBotToken)).toBeNull();
+    expect(verifyTelegram(initData, config.tgBotToken, NOW)).toBeNull();
+  });
+
+  it('отклоняет устаревшие параметры запуска', () => {
+    const initData = telegramInitData(config.tgBotToken, { id: 42, first_name: 'Иван' });
+    expect(verifyTelegram(initData, config.tgBotToken, NOW + 25 * 3600 * 1000)).toBeNull();
   });
 });
 
@@ -2040,13 +2047,20 @@ describe('vk', () => {
     const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
     const sign = createHmac('sha256', config.vkAppSecret).update(query).digest('base64url');
     params.set('sign', sign);
-    expect(verifyVk(params, config.vkAppSecret)).toEqual({ id: '777', name: 'Игрок 777' });
+    expect(verifyVk(params, config.vkAppSecret, NOW)).toEqual({ id: '777', name: 'Игрок 777' });
   });
 
   it('отклоняет подпись с чужим секретом', () => {
     const params = new URLSearchParams({ vk_app_id: '1', vk_user_id: '5' });
     params.set('sign', createHmac('sha256', 'wrong').update('vk_app_id=1&vk_user_id=5').digest('base64url'));
-    expect(verifyVk(params, config.vkAppSecret)).toBeNull();
+    expect(verifyVk(params, config.vkAppSecret, NOW)).toBeNull();
+  });
+
+  it('отклоняет устаревшие параметры запуска', () => {
+    const params = new URLSearchParams({ vk_app_id: '51800000', vk_user_id: '777', vk_ts: '1700000000' });
+    const query = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    params.set('sign', createHmac('sha256', config.vkAppSecret).update(query).digest('base64url'));
+    expect(verifyVk(params, config.vkAppSecret, NOW + 25 * 3600 * 1000)).toBeNull();
   });
 });
 
@@ -2066,6 +2080,19 @@ describe('вход', () => {
     const db = openDb(':memory:');
     const locked: ServerConfig = { ...config, allowDevAuth: false };
     expect(() => authenticate(db, locked, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'crystal' }, 0)).toThrow('unauthorized');
+  });
+
+  it('неизвестная фракция отклоняется', () => {
+    const db = openDb(':memory:');
+    expect(() => authenticate(db, config, { platform: 'dev', devUid: 'dev-2', name: 'Разраб', faction: 'hacked' as any }, 0)).toThrow('invalid faction');
+  });
+});
+
+describe('конфигурация', () => {
+  it('вход разработчика включается только значением 1', () => {
+    expect(configFromEnv({ ALLOW_DEV_AUTH: '1' } as any).allowDevAuth).toBe(true);
+    expect(configFromEnv({ ALLOW_DEV_AUTH: 'true' } as any).allowDevAuth).toBe(false);
+    expect(configFromEnv({} as any).allowDevAuth).toBe(false);
   });
 });
 ```
@@ -2097,13 +2124,16 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ServerConfig {
     allowDevAuth: env.ALLOW_DEV_AUTH === '1'
   };
 }
+
+/** Сколько живут параметры запуска: старые подписи не принимаются, чтобы перехваченную ссылку нельзя было переиграть. */
+export const AUTH_MAX_AGE_MS = 24 * 3600 * 1000;
 ```
 
 ```ts
 // apps/server/src/auth.ts
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { FactionId, PlayerState } from '@novus/shared';
-import type { ServerConfig } from './config';
+import { FACTIONS, type FactionId, type PlayerState } from '@novus/shared';
+import { AUTH_MAX_AGE_MS, type ServerConfig } from './config';
 import type { Db } from './db';
 import { createPlayer, createSession, findPlayerId, load, newId } from './repo';
 
@@ -2127,7 +2157,7 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function verifyTelegram(initData: string, botToken: string): Identity | null {
+export function verifyTelegram(initData: string, botToken: string, now: number): Identity | null {
   if (!botToken) return null;
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
@@ -2137,25 +2167,37 @@ export function verifyTelegram(initData: string, botToken: string): Identity | n
   const secret = createHmac('sha256', 'WebAppData').update(botToken).digest();
   const expected = createHmac('sha256', secret).update(dataCheck).digest('hex');
   if (!safeEqual(hash, expected)) return null;
+  // Параметры запуска живут сутки: перехваченную ссылку нельзя переиграть бесконечно.
+  const authDate = Number(params.get('auth_date'));
+  if (!Number.isFinite(authDate) || now - authDate * 1000 > AUTH_MAX_AGE_MS) return null;
   const user = params.get('user');
   if (!user) return null;
-  const parsed = JSON.parse(user) as { id: number | string; first_name?: string; last_name?: string };
+  let parsed: { id?: number | string; first_name?: string; last_name?: string } | null;
+  try {
+    parsed = JSON.parse(user);
+  } catch {
+    return null;
+  }
+  if (!parsed || (typeof parsed.id !== 'number' && typeof parsed.id !== 'string')) return null;
   const name = [parsed.first_name, parsed.last_name].filter(Boolean).join(' ').trim();
   return { id: String(parsed.id), name: name || `Игрок ${parsed.id}` };
 }
 
-export function verifyVk(params: URLSearchParams, secret: string): Identity | null {
+export function verifyVk(params: URLSearchParams, secret: string, now: number): Identity | null {
   if (!secret) return null;
   const sign = params.get('sign');
   const userId = params.get('vk_user_id');
   if (!sign || !userId) return null;
+  // VK подписывает только параметры, начинающиеся с vk_.
   const query = [...params.entries()]
-    .filter(([key]) => key !== 'sign')
+    .filter(([key]) => key !== 'sign' && key.startsWith('vk_'))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
     .join('&');
   const expected = createHmac('sha256', secret).update(query).digest('base64url');
   if (!safeEqual(sign, expected)) return null;
+  const ts = Number(params.get('vk_ts'));
+  if (!Number.isFinite(ts) || now - ts * 1000 > AUTH_MAX_AGE_MS) return null;
   return { id: userId, name: `Игрок ${userId}` };
 }
 
@@ -2166,8 +2208,8 @@ export function authenticate(
   now: number
 ): { token: string; state: PlayerState; isNew: boolean } {
   let identity: Identity | null = null;
-  if (payload.platform === 'tg') identity = payload.initData ? verifyTelegram(payload.initData, config.tgBotToken) : null;
-  else if (payload.platform === 'vk') identity = payload.vkParams ? verifyVk(new URLSearchParams(payload.vkParams), config.vkAppSecret) : null;
+  if (payload.platform === 'tg') identity = payload.initData ? verifyTelegram(payload.initData, config.tgBotToken, now) : null;
+  else if (payload.platform === 'vk') identity = payload.vkParams ? verifyVk(new URLSearchParams(payload.vkParams), config.vkAppSecret, now) : null;
   else if (payload.platform === 'dev' && config.allowDevAuth && payload.devUid) {
     identity = { id: payload.devUid, name: payload.name?.trim() || 'Старатель' };
   }
@@ -2179,6 +2221,7 @@ export function authenticate(
   if (!playerId) {
     const faction = payload.faction;
     if (!faction) throw new Error('faction required');
+    if (!FACTIONS.includes(faction)) throw new Error('invalid faction');
     playerId = newId();
     createPlayer(db, playerId, platform, identity.id, identity.name, faction, now);
     isNew = true;
@@ -2377,7 +2420,7 @@ export function createApp(ctx: AppContext): express.Express {
       res.json({ token: result.token, player: result.state, isNew: result.isNew });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'error';
-      res.status(message === 'faction required' ? 400 : 401).json({ error: message });
+      res.status(message === 'faction required' || message === 'invalid faction' ? 400 : 401).json({ error: message });
     }
   });
 
