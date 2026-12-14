@@ -3456,7 +3456,7 @@ git commit -m "feat: factions, chip war scheduler, season ranking, desant token,
 ```json
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "lib": ["ES2022", "DOM"], "types": [] },
+  "compilerOptions": { "noEmit": true, "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": [] },
   "include": ["src"]
 }
 ```
@@ -3995,17 +3995,34 @@ function startGame(): void {
 
 async function boot(): Promise<void> {
   const ui = document.getElementById('ui')!;
-  const existing = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
+  const payload = {
     platform: platform.kind,
     initData: platform.initData,
     vkParams: platform.vkParams,
     devUid: platform.devUid
-  }).catch(() => null);
+  };
+  // Логика входа из Task 11 сохраняется: выбор фракции показывается только на
+  // «faction required», любая другая ошибка входа ведёт на экран ошибки.
+  const failure = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', payload)
+    .then((data) => {
+      setToken(data.token);
+      store.setPlayer(data.player);
+      startGame();
+      return null;
+    })
+    .catch((error: Error) => error.message);
 
-  if (existing) {
-    setToken(existing.token);
-    store.setPlayer(existing.player);
-    startGame();
+  if (failure === null) return;
+
+  if (failure !== 'faction required') {
+    console.error('auth failed:', failure);
+    ui.innerHTML = `
+    <div class="screen onboarding">
+      <h1>Новус-9</h1>
+      <p>Не удалось войти. Перезапустите приложение и попробуйте снова.</p>
+      <button data-action="retry">Попробовать снова</button>
+    </div>`;
+    ui.querySelector('[data-action="retry"]')?.addEventListener('click', () => location.reload());
     return;
   }
 
@@ -4016,19 +4033,22 @@ async function boot(): Promise<void> {
       <button data-faction="crystal">Кристалл</button>
       <button data-faction="vortex">Вихрь</button>
       <button data-faction="shadow">Тень</button>
+      <p id="auth-error" class="dim"></p>
     </div>`;
   ui.querySelectorAll<HTMLButtonElement>('button[data-faction]').forEach((button) => {
     button.addEventListener('click', async () => {
-      const data = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
-        platform: platform.kind,
-        initData: platform.initData,
-        vkParams: platform.vkParams,
-        devUid: platform.devUid,
-        faction: button.dataset.faction as FactionId
-      });
-      setToken(data.token);
-      store.setPlayer(data.player);
-      startGame();
+      try {
+        const data = await request<{ token: string; player: PlayerState }>('POST', '/api/auth', {
+          ...payload,
+          faction: button.dataset.faction as FactionId
+        });
+        setToken(data.token);
+        store.setPlayer(data.player);
+        startGame();
+      } catch (error) {
+        console.error('auth failed:', error);
+        ui.querySelector('#auth-error')!.textContent = 'Не удалось войти. Попробуйте ещё раз.';
+      }
     });
   });
 }
