@@ -5058,14 +5058,21 @@ git commit -m "fix: screens report rejected actions, take numbers from config an
 ### Task 14: Арт — генерация, нормализация, подключение
 
 **Files:**
-- Create: `art/prompts.md`, `art/requests/*.json`, `art/raw/` (исходники), `apps/client/public/assets/**`
-- Modify: `apps/client/src/assets.ts`, `apps/client/src/ui/hud.ts`
+- Create: `art/prompts.md`, `art/requests/*.json`, `apps/client/src/assets/*.png`
+- Modify: `apps/client/src/assets.ts`, `apps/client/src/scenes/MineScene.ts`, `apps/client/src/ui/hud.ts`, `apps/client/src/ui/screens.ts`, `apps/client/src/ui/nav.ts`, `apps/client/src/styles.css`, `.gitignore`
 
 **Interfaces:**
 - Consumes: `ASSETS` из Task 12, `normalize_sprite_strip.py` из плагина game-studio.
-- Produces: PNG-файлы в `apps/client/public/assets/` и заполненный `ASSETS`.
+- Produces: PNG-файлы в `apps/client/src/assets/`, манифест `ASSETS`, собранный из файлов, и `icon(key, size)`.
 
-Требуются навыки `image-generation:image-generation` и `mcode-tools-master`. Если генерация недоступна, игра остаётся на процедурной отрисовке из Task 12 — это рабочий вариант, а не заглушка.
+Требуются навыки `image-generation:image-generation` и `mcode-tools-master`. Если генерация недоступна
+или полоса получилась непригодной, игра остаётся на процедурной отрисовке и текстовых подписях:
+`icon()` возвращает пустую строку для отсутствующего ключа, а сцена рисует астероид на канвасе.
+Это рабочий вариант, а не заглушка.
+
+Ассеты встраиваются в сборку (`import.meta.glob` с `?inline`), поэтому `dist` остаётся одним
+`index.html` — как требует Global Constraints. Сырые генерации в `art/raw/` в репозиторий не
+коммитятся (добавить `art/raw/` в `.gitignore`): их всегда можно получить заново из `art/requests/`.
 
 - [ ] **Step 1: Записать промпты в `art/prompts.md`**
 
@@ -5079,6 +5086,9 @@ git commit -m "fix: screens report rejected actions, take numbers from config an
 | `structures.png` | 4:1 | A horizontal strip of 4 separate small base building icons in a row: storage silo, energy reactor, antenna station, teleporter pad; crisp pixel art, transparent background, no text |
 | `drills.png` | 5:1 | A horizontal strip of 5 separate mining drill icons in a row, from simple to advanced; crisp pixel art, transparent background, no text |
 | `weapons-crystal.png`, `weapons-vortex.png`, `weapons-shadow.png` | 3:1 | A horizontal strip of 3 separate sci-fi weapon icons in a row: blade, rifle, heavy cannon; [red industrial / blue sleek / green shadowy] style; crisp pixel art, transparent background, no text |
+| `base-crystal.png`, `base-vortex.png`, `base-shadow.png` | 9:16 | Interior of a small asteroid base hall, [red industrial / blue sleek / green shadowy] faction style, dark, low contrast background, crisp pixel art, limited palette, no text, no characters |
+
+Порядок кадров в полосе задан таблицей — он становится порядком ключей в Step 3.
 
 - [ ] **Step 2: Сгенерировать изображения**
 
@@ -5094,53 +5104,133 @@ git commit -m "fix: screens report rejected actions, take numbers from config an
 mcode-tools connector call connector__matrix__generate_image --args-file art/requests/<name>.json
 ```
 
-Скачать результат через `mcode-tools get_asset_url <node_id>` в `art/raw/`.
+Скачать результат через `mcode-tools get_asset_url <node_id>` в `art/raw/`. Каждую картинку
+посмотреть глазами: полоса должна делиться на нужное число кадров, а кадры — идти в заданном
+порядке. Если полоса непригодна, перегенерировать (до трёх попыток на файл); если после этого она
+всё ещё непригодна — не подключать её (см. правило выше).
 
 - [ ] **Step 3: Нормализовать полосы в кадры**
 
-Скрипты плагина лежат в `/workspace/.plugin-cache/*/scripts/` (найти через `ls -d /workspace/.plugin-cache/*/scripts`). Для каждой полосы:
+Скрипт плагина лежит в `/workspace/.plugin-cache/*/scripts/` (найти через
+`ls -d /workspace/.plugin-cache/*/scripts`, брать тот каталог, где есть `normalize_sprite_strip.py`).
+Для каждой полосы:
 
 ```bash
 python3 "<plugin-root>/scripts/normalize_sprite_strip.py" \
   --input art/raw/ore.png \
-  --out-dir apps/client/public/assets/ore \
+  --out-dir /tmp/novus-art/ore \
   --frames 5 \
   --frame-size 32
 ```
 
-Астероид уменьшить до 512×512 без нарезки.
+Затем переименовать кадры по порядку полосы в `apps/client/src/assets/<key>.png` (имена файлов
+после нормализации уточнить через `ls` каталога вывода). Ключи:
 
-- [ ] **Step 4: Заполнить `apps/client/src/assets.ts`**
+| Полоса | Кадры → ключи |
+|---|---|
+| `ore.png` | `ore-red`, `ore-blue`, `ore-green`, `ore-black`, `ore-rare` |
+| `enhancers.png` | `enhancer-might`, `enhancer-precision`, `enhancer-flow`, `enhancer-resonance` |
+| `structures.png` | `structure-storage`, `structure-reactor`, `structure-comm`, `structure-teleport` |
+| `drills.png` | `drill-1` … `drill-5` |
+| `weapons-crystal.png` | `weapon-crystal-cutter`, `weapon-crystal-carbine`, `weapon-crystal-rail` |
+| `weapons-vortex.png` | `weapon-vortex-blade`, `weapon-vortex-rifle`, `weapon-vortex-rail` |
+| `weapons-shadow.png` | `weapon-shadow-blade`, `weapon-shadow-needler`, `weapon-shadow-emitter` |
 
-```ts
-export const ASSETS: Record<string, string> = {
-  asteroid: './assets/asteroid.png',
-  'ore-red': './assets/ore/ore-01.png',
-  'ore-blue': './assets/ore/ore-02.png',
-  'ore-green': './assets/ore/ore-03.png',
-  'ore-black': './assets/ore/ore-04.png',
-  'ore-rare': './assets/ore/ore-05.png'
-};
+Астероид и фоны баз уменьшить без нарезки:
+
+```bash
+python3 - <<'PY'
+from PIL import Image
+jobs = [
+    ('art/raw/asteroid.png', 'apps/client/src/assets/asteroid.png', (256, 256)),
+    ('art/raw/base-crystal.png', 'apps/client/src/assets/base-crystal.png', (360, 640)),
+    ('art/raw/base-vortex.png', 'apps/client/src/assets/base-vortex.png', (360, 640)),
+    ('art/raw/base-shadow.png', 'apps/client/src/assets/base-shadow.png', (360, 640)),
+]
+for src, dst, size in jobs:
+    Image.open(src).convert('RGBA').resize(size, Image.LANCZOS).save(dst)
+PY
 ```
 
-Имена файлов после нормализации уточнить через `ls apps/client/public/assets/ore` и привести ключи в соответствие.
+- [ ] **Step 4: Собрать манифест в `apps/client/src/assets.ts`**
 
-- [ ] **Step 5: Показать иконки руды в HUD**
+```ts
+/// <reference types="vite/client" />
 
-В `ui/hud.ts` в строке вида руды заменить название на `<img src="${ASSETS['ore-' + p.color]}" width="16" height="16" alt="${COLOR_NAMES[p.color]}">`, если ключ есть в `ASSETS`, иначе оставить текст.
+const files = import.meta.glob('./assets/*.png', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
 
-- [ ] **Step 6: Проверить сборку**
+/** Ключи ассетов. Пустой манифест означает процедурную отрисовку. */
+export const ASSETS: Record<string, string> = Object.fromEntries(
+  Object.entries(files).map(([path, url]) => [path.replace(/^.*\/assets\//, '').replace(/\.png$/, ''), url])
+);
 
-Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
-Expected: без ошибок, ассеты попали в `dist/`.
+/** Иконка по ключу; пустая строка, если ассета нет — тогда остаётся текст. */
+export function icon(key: string, size = 16): string {
+  const src = ASSETS[key];
+  return src ? `<img class="icon" src="${src}" width="${size}" height="${size}" alt="" aria-hidden="true">` : '';
+}
+```
+
+Проверено пробной сборкой: `vite build` с `viteSingleFile()` даёт один `index.html` со встроенными
+`data:image/png;base64`, `tsc` чист.
+
+- [ ] **Step 5: Подключить иконки и фон**
+
+`scenes/MineScene.ts` — сцена грузит только свой ассет, иначе Phaser скачает в текстуры все иконки:
+
+```ts
+  preload(): void {
+    if (ASSETS.asteroid) this.load.image('asteroid', ASSETS.asteroid);
+  }
+```
+
+`ui/hud.ts` — импорт `icon` из `../assets` и строка руды в панели квоты:
+
+```ts
+              `<div class="quota-row"><span>${icon('ore-' + p.color, 12)}${COLOR_NAMES[p.color]}</span><i class="bar"><i style="width:${(p.have / p.need) * 100}%"></i></i><b>${p.have}/${p.need}</b></div>`
+```
+
+`ui/screens.ts` — импорт `icon` из `../assets` и четыре правки:
+
+- База: `<b>${icon('structure-' + s.id, 20)}${s.name}</b>`;
+- Бур: `<h2>${icon('drill-' + Math.max(1, player.drill), 20)}Бур ${player.drill}</h2>`;
+- слот и свободный усилитель: `${icon('enhancer-' + equipped.type)}${ENHANCER_NAMES[equipped.type]}` и `${icon('enhancer-' + e.type)}${ENHANCER_NAMES[e.type]}`;
+- оружие: `<b>${icon('weapon-' + w.id, 20)}${w.name}</b>`.
+
+`ui/nav.ts` — импорты `ASSETS` из `../assets` и `store` из `../store`; в `open()` до
+`panel.classList.add('open')`:
+
+```ts
+    const baseBg = tab === 'base' ? ASSETS[`base-${store.player?.faction ?? ''}`] : undefined;
+    panel.style.backgroundImage = baseBg ? `url(${baseBg})` : '';
+```
+
+`styles.css` — в конец файла:
+
+```css
+.icon { image-rendering: pixelated; vertical-align: middle; margin-right: 4px; }
+.quota-row { grid-template-columns: 84px 1fr 64px; }
+.panel { background-size: cover; background-position: top center; background-repeat: no-repeat; image-rendering: pixelated; }
+.panel[data-tab="base"] .card { background: rgba(20, 27, 45, 0.86); }
+```
+
+- [ ] **Step 6: Проверить**
+
+Run: `npx tsc -p apps/client/tsconfig.json --noEmit && npm test && npm run build`
+Expected: без ошибок; в `apps/client/dist` один `index.html`, в нём есть `data:image/png;base64` и нет внешних URL.
+
+Браузер (headless Chromium, dev-вход): шахта с астероидом и иконками руды в панели квоты; База с
+иконками сооружений и фоном фракции; Бур с иконкой бура и усилителей; Профиль с иконками оружия.
+Панель квоты не должна вырасти: зазор между нижней жилой и панелью на 360×640, 360×700 и 430×932
+остаётся положительным во всех состояниях HUD (как в проверке Task 12). Скриншоты — в
+`.superpowers/sdd/2026-12-14-novus9-implementation/shots/task-14/`, не удалять.
 
 - [ ] **Step 7: Коммит**
 
 ```bash
-git add art apps/client
+git add art apps/client .gitignore
 git commit -m "feat: generated pixel-art assets wired into the client"
 ```
-
 ---
 
 ### Task 15: Прогон в браузере, сборка и инструкция
