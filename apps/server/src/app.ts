@@ -34,8 +34,11 @@ import { authenticate, type AuthPayload } from './auth';
 import { isDepositWindow, nextChipWarAt } from './chipwar';
 import type { ServerConfig } from './config';
 import type { Db } from './db';
+import { makeDesantToken } from './desant';
+import { addToPot, read as readFactions } from './factions';
 import { TokenBucket } from './limiter';
 import { load, newId, playerIdByToken, save } from './repo';
+import { ranking, readSeason } from './season';
 
 export interface Hub {
   broadcast(message: object): void;
@@ -145,11 +148,26 @@ export function createApp(ctx: AppContext): express.Express {
   );
 
   app.post('/api/teleport/send', (req: Request, res: Response) => {
-    if (!isDepositWindow(ctx.now())) {
+    const now = ctx.now();
+    if (!isDepositWindow(now)) {
       res.status(403).json({ error: 'deposit window closed' });
       return;
     }
-    act(req, res, (state, body, now) => sendOre(state, Number(body.amount ?? 0), now));
+    const before = settle(load(ctx.db, (req as any).playerId), now, ctx.rng);
+    const after = sendOre(before, Number(req.body?.amount ?? 0), now);
+    if (!after) {
+      save(ctx.db, before);
+      res.status(400).json({ error: 'invalid action' });
+      return;
+    }
+    const units = after.deposited - before.deposited;
+    addToPot(ctx.db, after.faction, units);
+    // Сдача тоже продвигает принятые приказы: прирост считается от состояния до отправки.
+    const tracked = syncPendingDrill(trackProgress(before, after));
+    save(ctx.db, tracked);
+    const pot = readFactions(ctx.db).find((f) => f.id === tracked.faction)?.pot ?? 0;
+    ctx.hub.broadcast({ type: 'faction', faction: tracked.faction, pot });
+    res.json({ player: tracked, sent: units });
   });
 
   app.post('/api/teleport/receive-drill', (req: Request, res: Response) => act(req, res, (state, _body, now) => receiveDrill(state, now)));
@@ -197,6 +215,34 @@ export function createApp(ctx: AppContext): express.Express {
       return { ...state, weapons: [...state.weapons, weapon.id], contribution: state.contribution - weapon.cost };
     })
   );
+
+  app.get('/api/faction', (_req: Request, res: Response) => {
+    res.json({ factions: readFactions(ctx.db), ranking: ranking(ctx.db) });
+  });
+
+  app.get('/api/season', (_req: Request, res: Response) => {
+    res.json({
+      season: readSeason(ctx.db),
+      ranking: ranking(ctx.db),
+      nextChipWarAt: nextChipWarAt(ctx.now()),
+      depositOpen: isDepositWindow(ctx.now())
+    });
+  });
+
+  app.get('/api/desant', (req: Request, res: Response) => {
+    if (!ctx.config.desantSecret) {
+      res.status(503).json({ error: 'desant secret not configured' });
+      return;
+    }
+    const state = load(ctx.db, (req as any).playerId);
+    const rank = ranking(ctx.db).find((r) => r.faction === state.faction)!;
+    res.json({
+      token: makeDesantToken(state, rank, ctx.config.desantSecret, ctx.now()),
+      place: rank.place,
+      multiplier: rank.multiplier,
+      secondGameUrl: ctx.config.secondGameUrl
+    });
+  });
 
   return app;
 }
