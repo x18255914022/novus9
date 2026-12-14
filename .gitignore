@@ -5,3 +5,6 @@ dist/
 .home/
 .plugin-cache/
 .skills/
+.env
+apps/client/dist
+apps/server/data

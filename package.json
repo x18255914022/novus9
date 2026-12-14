@@ -1,0 +1,18 @@
+{
+  "name": "novus9",
+  "private": true,
+  "workspaces": ["shared", "apps/server", "apps/client"],
+  "scripts": {
+    "test": "vitest run",
+    "dev:server": "npm run dev -w @novus/server",
+    "dev:client": "npm run dev -w @novus/client",
+    "build": "npm run build -w @novus/client",
+    "e2e": "node apps/server/test/e2e/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.0.0"
+  }
+}
