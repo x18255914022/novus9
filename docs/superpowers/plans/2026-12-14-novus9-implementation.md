@@ -1996,7 +1996,7 @@ git commit -m "feat: sqlite schema and player state repository"
 **Interfaces:**
 - Consumes: `repo` из Task 6.
 - Produces:
-  - `ServerConfig { tgBotToken; vkAppSecret; desantSecret; secondGameUrl }`
+  - `ServerConfig { tgBotToken; vkAppSecret; desantSecret; secondGameUrl; allowDevAuth }`
   - `configFromEnv(env): ServerConfig`
   - `verifyTelegram(initData, botToken): { id; name } | null`
   - `verifyVk(params, secret): { id; name } | null`
@@ -2011,7 +2011,7 @@ import { authenticate, verifyTelegram, verifyVk } from '../src/auth';
 import type { ServerConfig } from '../src/config';
 import { openDb } from '../src/db';
 
-const config: ServerConfig = { tgBotToken: 'bot-token', vkAppSecret: 'vk-secret', desantSecret: 'desant', secondGameUrl: '' };
+const config: ServerConfig = { tgBotToken: 'bot-token', vkAppSecret: 'vk-secret', desantSecret: 'desant', secondGameUrl: '', allowDevAuth: true };
 
 function telegramInitData(botToken: string, user: object, authDate = 1700000000): string {
   const fields = new URLSearchParams({ auth_date: String(authDate), query_id: 'q1', user: JSON.stringify(user) });
@@ -2061,6 +2061,12 @@ describe('вход', () => {
     expect(second.state.id).toBe(first.state.id);
     expect(second.state.faction).toBe('crystal');
   });
+
+  it('без ALLOW_DEV_AUTH вход разработчика отклоняется', () => {
+    const db = openDb(':memory:');
+    const locked: ServerConfig = { ...config, allowDevAuth: false };
+    expect(() => authenticate(db, locked, { platform: 'dev', devUid: 'dev-1', name: 'Разраб', faction: 'crystal' }, 0)).toThrow('unauthorized');
+  });
 });
 ```
 
@@ -2078,6 +2084,8 @@ export interface ServerConfig {
   vkAppSecret: string;
   desantSecret: string;
   secondGameUrl: string;
+  /** Вход без подписи платформы (platform: 'dev') — только для локальной разработки. */
+  allowDevAuth: boolean;
 }
 
 export function configFromEnv(env: NodeJS.ProcessEnv): ServerConfig {
@@ -2085,7 +2093,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv): ServerConfig {
     tgBotToken: env.TG_BOT_TOKEN ?? '',
     vkAppSecret: env.VK_APP_SECRET ?? '',
     desantSecret: env.DESANT_SECRET ?? '',
-    secondGameUrl: env.SECOND_GAME_URL ?? ''
+    secondGameUrl: env.SECOND_GAME_URL ?? '',
+    allowDevAuth: env.ALLOW_DEV_AUTH === '1'
   };
 }
 ```
@@ -2159,7 +2168,9 @@ export function authenticate(
   let identity: Identity | null = null;
   if (payload.platform === 'tg') identity = payload.initData ? verifyTelegram(payload.initData, config.tgBotToken) : null;
   else if (payload.platform === 'vk') identity = payload.vkParams ? verifyVk(new URLSearchParams(payload.vkParams), config.vkAppSecret) : null;
-  else if (payload.devUid) identity = { id: payload.devUid, name: payload.name?.trim() || 'Старатель' };
+  else if (payload.platform === 'dev' && config.allowDevAuth && payload.devUid) {
+    identity = { id: payload.devUid, name: payload.name?.trim() || 'Старатель' };
+  }
   if (!identity) throw new Error('unauthorized');
 
   const platform = payload.platform;
@@ -2222,7 +2233,7 @@ function setup() {
   let clock = 0;
   const app = createApp({
     db,
-    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '' },
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '', allowDevAuth: true },
     rng: mulberry32(123),
     now: () => clock,
     hub: { broadcast() {}, add() {} },
@@ -2492,7 +2503,7 @@ function setup() {
   let clock = 0;
   const app = createApp({
     db,
-    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '' },
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 's', secondGameUrl: '', allowDevAuth: true },
     rng: mulberry32(5),
     now: () => clock,
     hub: { broadcast() {}, add() {} },
@@ -2779,7 +2790,7 @@ function setup() {
   let clock = Date.UTC(2026, 0, 1, 12, 0, 0);
   const app = createApp({
     db,
-    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 'secret', secondGameUrl: '' },
+    config: { tgBotToken: '', vkAppSecret: '', desantSecret: 'secret', secondGameUrl: '', allowDevAuth: true },
     rng: mulberry32(5),
     now: () => clock,
     hub: { broadcast() {}, add() {} },
@@ -4275,7 +4286,7 @@ Expected: `e2e ok`, два скриншота в `apps/server/test/e2e/`.
 
 - [ ] **Step 4: Написать `README.md`**
 
-Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`), публикация в VK Mini Apps и Telegram WebApp (загрузка `apps/client/dist` и адрес сервера), настройка чисел в `shared/src/config.ts`.
+Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`, `ALLOW_DEV_AUTH` — вход без подписи платформы, включать только при локальной разработке), публикация в VK Mini Apps и Telegram WebApp (загрузка `apps/client/dist` и адрес сервера), настройка чисел в `shared/src/config.ts`.
 
 - [ ] **Step 5: Коммит**
 
