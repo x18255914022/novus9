@@ -6,7 +6,7 @@ export default defineConfig({
     alias: { '@novus/shared': fileURLToPath(new URL('./shared/src/index.ts', import.meta.url)) }
   },
   test: {
-    include: ['shared/test/**/*.test.ts', 'apps/server/test/**/*.test.ts'],
+    include: ['shared/test/**/*.test.ts', 'apps/server/test/**/*.test.ts', 'apps/client/test/**/*.test.ts'],
     environment: 'node'
   }
 });

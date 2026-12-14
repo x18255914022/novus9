@@ -1,14 +1,5 @@
-import {
-  MAX_TAP_BATCH,
-  OFFLINE_TAP_BACKLOG,
-  applyTap,
-  mulberry32,
-  rollTap,
-  syncPendingDrill,
-  type PlayerState,
-  type TapDrop
-} from '@novus/shared';
-import { request } from './api';
+import { OFFLINE_TAP_BACKLOG, TAP_RATE_LIMIT, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
+import { ApiError, request } from './api';
 
 type Listener = (player: PlayerState) => void;
 
@@ -21,6 +12,7 @@ class Store {
   private readonly listeners = new Set<Listener>();
   private readonly rng = mulberry32(Date.now());
   private pendingTaps = 0;
+  private batchCap = TAP_RATE_LIMIT;
   private timer: number | null = null;
   private flushing = false;
 
@@ -56,15 +48,21 @@ class Store {
     this.timer = null;
     if (this.flushing || this.pendingTaps === 0) return;
     this.flushing = true;
-    // Сервер отклоняет запрос длиннее MAX_TAP_BATCH, поэтому отправляем не больше одной пачки за раз.
-    const taps = Math.min(this.pendingTaps, MAX_TAP_BATCH);
+    // Сервер отклоняет пачку целиком, если она больше доступных токенов (не больше TAP_RATE_LIMIT в секунду),
+    // поэтому за раз отправляем не больше лимита, а не MAX_TAP_BATCH.
+    const taps = Math.min(this.pendingTaps, this.batchCap);
     this.pendingTaps -= taps;
     try {
       const data = await request<{ player: PlayerState; drops: TapDrop[] }>('POST', '/api/mine', { taps });
+      this.batchCap = TAP_RATE_LIMIT;
       this.drops = data.drops;
       this.setPlayer(data.player);
-    } catch {
+    } catch (error) {
       this.pendingTaps = Math.min(this.pendingTaps + taps, OFFLINE_TAP_BACKLOG);
+      if (error instanceof ApiError && error.status === 429) {
+        // Сервер сообщил, сколько тапов можно принять сейчас: следующую пачку уменьшаем.
+        this.batchCap = Math.max(1, Math.min(TAP_RATE_LIMIT, Number(error.data?.allowed ?? 0)));
+      }
     } finally {
       this.flushing = false;
       if (this.pendingTaps > 0) this.timer = window.setTimeout(() => void this.flush(), 2000);
