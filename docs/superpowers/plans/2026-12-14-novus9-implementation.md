@@ -2957,9 +2957,10 @@ describe('чип-война и сезон', () => {
     addToPot(db, 'crystal', 10);
     setClock(nextChipWarAt(clock()));
     runChipWar(db, clock());
-    db.prepare('UPDATE factions SET season_score = 500, drill5_count = 2, score_reached_at = 1000').run();
-    db.prepare('UPDATE factions SET score_reached_at = 2000 WHERE id = ?').run('shadow');
-    expect(ranking(db).map((r) => r.faction)).toEqual(['crystal', 'vortex', 'shadow']);
+    db.prepare('UPDATE factions SET season_score = 500, drill5_count = 2, score_reached_at = 2000').run();
+    db.prepare('UPDATE factions SET score_reached_at = 1000 WHERE id = ?').run('shadow');
+    // Ожидаемый порядок не совпадает с порядком вставки: иначе тест прошёл бы и без тай-брейка.
+    expect(ranking(db).map((r) => r.faction)).toEqual(['shadow', 'crystal', 'vortex']);
   });
 
   it('предохранитель считает 60 суток от первой ЧВ', () => {
