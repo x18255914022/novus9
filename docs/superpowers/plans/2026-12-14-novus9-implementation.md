@@ -5362,12 +5362,12 @@ Expected: `e2e ok`, три скриншота в `apps/server/test/e2e/` (в `.g
 
 - [ ] **Step 4: Написать `README.md`**
 
-Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e` — для e2e нужен `NODE_PATH` с глобальным Playwright и при необходимости `CHROMIUM_PATH`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`, `ALLOW_DEV_AUTH` — вход без подписи платформы, включать только при локальной разработке), публикация в VK Mini Apps и Telegram WebApp: игра отдаётся тем же сервером, что и API (относительные пути `/api` и `/ws`), поэтому в настройках мини-приложения и Web App указывается HTTPS-адрес сервера; отдельный статический хостинг `dist` потребовал бы CORS и абсолютного адреса API — в MVP не поддерживается; настройка чисел в `shared/src/config.ts`.
+Содержимое: назначение проекта, структура каталогов, команды (`npm install`, `npm test`, `npm run dev:server`, `npm run dev:client`, `npm run build`, `npm run e2e` — для e2e нужен `NODE_PATH` с глобальным Playwright и при необходимости `CHROMIUM_PATH`), переменные окружения (`TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`, `DB_PATH`, `PORT`, `ALLOW_DEV_AUTH` — вход без подписи платформы, включать только при локальной разработке), публикация в VK Mini Apps и Telegram WebApp: игра отдаётся тем же сервером, что и API (относительные пути `/api` и `/ws`), поэтому в настройках мини-приложения и Web App указывается HTTPS-адрес сервера; отдельный статический хостинг `dist` потребовал бы CORS и абсолютного адреса API — в MVP не поддерживается; настройка чисел в `shared/src/config.ts`; арт: `art/prompts.md` и `art/requests/*.json` — запросы генерации, `apps/client/src/assets/*.png` — нормализованные кадры, встроенные в сборку, `art/raw/` не коммитится; `apps/server/test/e2e/smoke.mjs` проверяет в том числе, что панель квоты не перекрывает жилы.
 
 - [ ] **Step 5: Коммит**
 
 ```bash
-git add README.md apps/server .gitignore
+git add README.md apps/server apps/client .gitignore
 git commit -m "feat: browser smoke test, static hosting and readme"
 ```
 
