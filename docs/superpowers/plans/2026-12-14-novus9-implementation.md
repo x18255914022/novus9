@@ -824,7 +824,11 @@ describe('авто-тап', () => {
     const result = applyAutoTaps(state, 10_000, mulberry32(1));
     expect(result.taps).toBe(20);
     expect(result.state.energy).toBe(80);
-    expect(Object.values(result.state.stock).reduce((a, b) => a + b, 0)).toBe(20);
+    // Базовая руда — ровно одна единица за тап; редкая руда падает сверху отдельным ключом `L:rare`.
+    const base = Object.entries(result.state.stock)
+      .filter(([key]) => !key.endsWith(':rare'))
+      .reduce((sum, [, n]) => sum + n, 0);
+    expect(base).toBe(20);
   });
 
   it('останавливается на полном хранилище', () => {
