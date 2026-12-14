@@ -64,6 +64,8 @@ export class MineScene extends Phaser.Scene {
       vein.on('pointerdown', (pointer: Phaser.Input.Pointer) => this.hit(vein, pointer));
       this.veins.push(vein);
     }
+    // Координаты жил для браузерных проверок: e2e убеждается, что панель квоты их не перекрывает.
+    this.game.canvas.dataset.veins = JSON.stringify(this.veins.map((vein) => [Math.round(vein.x), Math.round(vein.y)]));
   }
 
   private drawAsteroid(x: number, y: number, radius: number): Phaser.GameObjects.Graphics {

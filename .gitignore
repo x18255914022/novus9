@@ -12,3 +12,4 @@ apps/server/data
 .archon/
 .mavis/
 art/raw/
+apps/server/test/e2e/*.png
