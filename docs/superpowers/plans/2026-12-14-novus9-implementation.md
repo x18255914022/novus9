@@ -3421,12 +3421,14 @@ git commit -m "feat: factions, chip war scheduler, season ranking, desant token,
 
 **Files:**
 - Create: `apps/client/package.json`, `apps/client/tsconfig.json`, `apps/client/vite.config.ts`, `apps/client/index.html`, `apps/client/src/main.ts`, `apps/client/src/platform.ts`, `apps/client/src/api.ts`, `apps/client/src/store.ts`, `apps/client/src/styles.css`
+- Modify: `vitest.config.ts`
+- Test: `apps/client/test/store.test.ts`
 
 **Interfaces:**
 - Consumes: `@novus/shared` (типы и симулятор), HTTP API из Tasks 8–10.
 - Produces:
   - `detect(): Platform` с полями `kind`, `initData?`, `vkParams?`, `devUid`, `ready()`, `haptic()`
-  - `request<T>(method, path, body?): Promise<T>`, `setToken(token)`
+  - `request<T>(method, path, body?): Promise<T>` (при ошибке бросает `ApiError` со `status` и `data`), `setToken(token)`
   - `store` с `player`, `drops`, `subscribe(fn)`, `setPlayer(state)`, `refresh()`, `tap()`, `run(path, body)`
 
 - [ ] **Step 1: Создать `apps/client/package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`**
@@ -3554,10 +3556,18 @@ export function detect(): Platform {
 
 ```ts
 // apps/client/src/api.ts
+// apps/client/src/api.ts
 let token = '';
 
 export function setToken(value: string): void {
   token = value;
+}
+
+/** Ошибка ответа сервера: статус и разобранное тело (например, allowed при 429). */
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly data: any) {
+    super(data?.error ?? `http ${status}`);
+  }
 }
 
 export async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -3567,15 +3577,16 @@ export async function request<T>(method: 'GET' | 'POST', path: string, body?: un
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? `http ${response.status}`);
+  if (!response.ok) throw new ApiError(response.status, data);
   return data as T;
 }
 ```
 
 ```ts
 // apps/client/src/store.ts
-import { MAX_TAP_BATCH, OFFLINE_TAP_BACKLOG, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
-import { request } from './api';
+// apps/client/src/store.ts
+import { OFFLINE_TAP_BACKLOG, TAP_RATE_LIMIT, applyTap, mulberry32, rollTap, syncPendingDrill, type PlayerState, type TapDrop } from '@novus/shared';
+import { ApiError, request } from './api';
 
 type Listener = (player: PlayerState) => void;
 
@@ -3588,6 +3599,7 @@ class Store {
   private readonly listeners = new Set<Listener>();
   private readonly rng = mulberry32(Date.now());
   private pendingTaps = 0;
+  private batchCap = TAP_RATE_LIMIT;
   private timer: number | null = null;
   private flushing = false;
 
@@ -3623,15 +3635,21 @@ class Store {
     this.timer = null;
     if (this.flushing || this.pendingTaps === 0) return;
     this.flushing = true;
-    // Сервер отклоняет запрос длиннее MAX_TAP_BATCH, поэтому отправляем не больше одной пачки за раз.
-    const taps = Math.min(this.pendingTaps, MAX_TAP_BATCH);
+    // Сервер отклоняет пачку целиком, если она больше доступных токенов (не больше TAP_RATE_LIMIT в секунду),
+    // поэтому за раз отправляем не больше лимита, а не MAX_TAP_BATCH.
+    const taps = Math.min(this.pendingTaps, this.batchCap);
     this.pendingTaps -= taps;
     try {
       const data = await request<{ player: PlayerState; drops: TapDrop[] }>('POST', '/api/mine', { taps });
+      this.batchCap = TAP_RATE_LIMIT;
       this.drops = data.drops;
       this.setPlayer(data.player);
-    } catch {
+    } catch (error) {
       this.pendingTaps = Math.min(this.pendingTaps + taps, OFFLINE_TAP_BACKLOG);
+      if (error instanceof ApiError && error.status === 429) {
+        // Сервер сообщил, сколько тапов можно принять сейчас: следующую пачку уменьшаем.
+        this.batchCap = Math.max(1, Math.min(TAP_RATE_LIMIT, Number(error.data?.allowed ?? 0)));
+      }
     } finally {
       this.flushing = false;
       if (this.pendingTaps > 0) this.timer = window.setTimeout(() => void this.flush(), 2000);
@@ -3646,6 +3664,114 @@ class Store {
 }
 
 export const store = new Store();
+```
+- [ ] **Step 3a: Тест очереди тапов `apps/client/test/store.test.ts`**
+
+Очередь тапов — место, где клиент и сервер связаны числом: сервер отклоняет пачку целиком,
+если она больше доступных токенов (`TAP_RATE_LIMIT` в секунду). Тест ловит случай, когда
+клиент накопил больше лимита и больше не может отправить накопленное.
+
+В `vitest.config.ts` добавить клиентские тесты в `include`:
+
+```ts
+    include: ['shared/test/**/*.test.ts', 'apps/server/test/**/*.test.ts', 'apps/client/test/**/*.test.ts'],
+```
+
+```ts
+// apps/client/test/store.test.ts
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TAP_RATE_LIMIT, createPlayerState } from '@novus/shared';
+
+interface FakeServer {
+  fetch: ReturnType<typeof vi.fn>;
+  accepted: number[];
+  offline: boolean;
+  /** Сколько токенов остаётся перед каждым запросом (конкурент забрал остальное). */
+  competitorTokens: number | null;
+}
+
+/** Сервер как в /api/mine: пачка больше доступных токенов отклоняется целиком с 429. */
+function fakeServer(): FakeServer {
+  const server: FakeServer = { fetch: vi.fn(), accepted: [], offline: false, competitorTokens: null };
+  let tokens = TAP_RATE_LIMIT;
+  let at = Date.now();
+  server.fetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (server.offline) throw new TypeError('network');
+    const { taps } = JSON.parse(String(init?.body)) as { taps: number };
+    const now = Date.now();
+    tokens = Math.min(TAP_RATE_LIMIT, tokens + ((now - at) / 1000) * TAP_RATE_LIMIT);
+    at = now;
+    if (server.competitorTokens !== null) tokens = Math.min(tokens, server.competitorTokens);
+    const available = Math.floor(tokens);
+    if (taps > available) {
+      return new Response(JSON.stringify({ error: 'rate limit', allowed: available }), { status: 429 });
+    }
+    tokens -= taps;
+    server.accepted.push(taps);
+    return new Response(JSON.stringify({ player: createPlayerState('p1', 'Тест', 'crystal', now), drops: [] }), { status: 200 });
+  });
+  return server;
+}
+
+async function freshStore() {
+  vi.resetModules();
+  (globalThis as any).window = globalThis;
+  const { setToken } = await import('../src/api');
+  const { store } = await import('../src/store');
+  setToken('token');
+  store.setPlayer(createPlayerState('p1', 'Тест', 'crystal', Date.now()));
+  return store;
+}
+
+describe('очередь тапов', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('пачка больше лимита осушается за несколько запросов по TAP_RATE_LIMIT', async () => {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const store = await freshStore();
+    for (let i = 0; i < 60; i++) store.tap();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(server.accepted).toEqual([TAP_RATE_LIMIT, TAP_RATE_LIMIT, TAP_RATE_LIMIT]);
+  });
+
+  it('после обрыва связи накопленные тапы досылаются', async () => {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const store = await freshStore();
+    server.offline = true;
+    let tapped = 0;
+    for (let second = 0; second < 5; second++) {
+      for (let i = 0; i < 8; i++) {
+        store.tap();
+        tapped++;
+      }
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    server.offline = false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(server.accepted.reduce((sum, n) => sum + n, 0)).toBe(tapped);
+  });
+
+  it('при 429 следующая пачка уменьшается до allowed', async () => {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const store = await freshStore();
+    server.competitorTokens = 5;
+    for (let i = 0; i < 20; i++) store.tap();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(server.accepted).toEqual([5, 5]);
+  });
+});
 ```
 
 - [ ] **Step 4: Написать `apps/client/src/main.ts` и `apps/client/src/styles.css`**
@@ -3759,8 +3885,8 @@ html, body {
 
 - [ ] **Step 5: Проверить сборку и типы**
 
-Run: `npm install && npx tsc -p apps/client/tsconfig.json --noEmit && npm run build`
-Expected: без ошибок, `apps/client/dist/index.html` существует.
+Run: `npm install && npx tsc -p apps/client/tsconfig.json --noEmit && npm test && npm run build`
+Expected: без ошибок, тесты зелёные (в том числе `apps/client/test/store.test.ts`), `apps/client/dist/index.html` существует.
 
 - [ ] **Step 6: Коммит**
 
