@@ -26,7 +26,9 @@ export function energyCapacity(state: PlayerState): number {
 export function accrueEnergy(state: PlayerState, now: number): PlayerState {
   const seconds = Math.max(0, (now - state.energyAt) / 1000);
   const gained = seconds * REACTOR_GEN[state.structures.reactor];
-  return { ...state, energy: Math.min(energyCapacity(state), state.energy + gained), energyAt: now };
+  // Ёмкость ограничивает только накопление: уже имеющаяся энергия (например, награда за приказ) не сгорает.
+  const room = Math.max(0, energyCapacity(state) - state.energy);
+  return { ...state, energy: state.energy + Math.min(gained, room), energyAt: now };
 }
 
 function deduct(state: PlayerState, amount: number): PlayerState | null {
