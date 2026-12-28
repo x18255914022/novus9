@@ -1,0 +1,1 @@
+Python 3 with only PIL (`Image`/`ImageFilter`) and NumPy; glTF binary read/write is hand-implemented via raw `struct` parsing (magic `glTF`, chunk types `JSON=0x4E4F534A`, `BIN=0x00494E42`). Art generation targets the game's own `connector__matrix__generate_image` connector and the PixelLab MCP `create_image_pixen` tool.

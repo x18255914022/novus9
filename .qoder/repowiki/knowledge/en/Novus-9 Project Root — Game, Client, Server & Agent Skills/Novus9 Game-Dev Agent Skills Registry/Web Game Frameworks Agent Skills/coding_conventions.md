@@ -1,0 +1,6 @@
+- Every skill exposes its identity via a YAML frontmatter block at the top of `SKILL.md` containing `name` and `description` fields before the heading content.
+- Each skill is structured in the same order: `When to use`, `Workflow`, numbered `Patterns` with full code examples, a `Verify` checklist, and a `Gotchas` section listing observed failure modes with fixes.
+- Framework-version targets are pinned explicitly in prose (e.g. Phaser 4.3, three.js r187) and referenced code uses the corresponding import paths (`three/addons/loaders/GLTFLoader.js`).
+- Cross-skill boundaries are documented by pointing readers to sibling skill names (`phaser-core`, `threejs-scene-setup`, etc.) and by a `Related skills` block plus `Not for …` clauses inside `When to use`.
+- Reference material is split out into `references/<topic>.md` files and linked from `SKILL.md` rather than embedded verbatim, keeping the skill prompt focused on workflow and gotchas.
+- Playtest plans are expressed as JSON arrays of step objects (`click`, `down`, `up`, `expectText`, `capture`) passed to `playtest.mjs --plan`, separating test intent from the runner script.

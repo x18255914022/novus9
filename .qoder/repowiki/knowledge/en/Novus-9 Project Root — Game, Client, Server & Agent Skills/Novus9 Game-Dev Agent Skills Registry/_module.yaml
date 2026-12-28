@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: agent_skills
+title: Novus9 Game-Dev Agent Skills Registry
+scope:
+    - .agents/skills/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 87dae39e-2409-44c8-861f-4b8fbb291ccc
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 6fb98ed8-c2af-4ab1-a4fe-2f4d16223708
+        title: Novus9 Game-Dev Agent Skills Registry
+    coding_conventions:
+        id: ba1b66b4-9349-4b4f-8117-ca5f915e74da
+        title: Novus9 Game-Dev Agent Skills Registry
+    overview:
+        id: 8207686e-195b-476e-a2b3-0ed532e5c2e2
+        title: Novus9 Game-Dev Agent Skills Registry
+    tech_stack:
+        id: e630195a-d81b-4696-b260-5d5e47bb3f66
+        title: Novus9 Game-Dev Agent Skills Registry

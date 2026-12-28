@@ -1,0 +1,1 @@
+Agent skill definitions and reference documentation for Bevy ECS, Defold, Ebitengine (Go), Love2D, Pygame, plus AI behavior-tree and utility-ai techniques.

@@ -1,0 +1,4 @@
+- Theme layers are isolated in `css/tokens.css`, `css/components.css`, and `css/styles.css`, so switching looks (Lantern Order vs Sci-Fi Terminal) requires changing only these three files.
+- Prototype DOM hooks keep backward-compatible selector classes (e.g. `.hud`, `.chip`, `.card`, `.nav`, `.panel`, `.map-node`) and raw `data-*` attributes so screen readers and test scripts keep working.
+- Each subdirectory is a frozen, independent distribution artifact named by version/date, duplicating the full `prototype/{index.html,css,js,fonts,assets}` tree rather than sharing sources.
+- Runtime logic is split by concern into thin `js/` modules (`constants.js`, `state.js`, `sim.js`, `format.js`, `hud.js`, `screens.js`, `scene.js`, `basescene.js`, `main.js`) loaded together from the single `index.html`.

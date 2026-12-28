@@ -1,0 +1,1 @@
+Target documents Unity 6.3 LTS (Editor 6000.3); companion Python scripts target Python 3.10+ using only the standard library (`re`, `json`, `argparse`, `dataclasses`, `pathlib`).

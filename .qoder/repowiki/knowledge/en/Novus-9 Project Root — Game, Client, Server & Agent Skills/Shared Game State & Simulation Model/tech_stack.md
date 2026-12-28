@@ -1,0 +1,1 @@
+TypeScript ESM package (`"type": "module"`) extending the repo-wide `tsconfig.base.json` with `noEmit: true`, published as `@novus/shared` exposing `./src/index.ts`; uses vitest for tests.

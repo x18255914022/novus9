@@ -1,0 +1,1 @@
+Umbrella npm workspace wiring a shared game simulation library into a Node/Express server and Phaser browser client, plus frozen deliverables, agent skills registry, UI prototypes, art pipeline, and Qoder-generated Markdown documentation.

@@ -1,0 +1,1 @@
+Curated agent skill definitions that guide developers through Phaser, PixiJS and three.js game development workflows, plus automated Playwright-based browser playtesting of web games.

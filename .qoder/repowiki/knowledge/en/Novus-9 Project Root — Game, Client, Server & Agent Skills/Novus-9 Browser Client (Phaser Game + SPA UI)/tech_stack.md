@@ -1,0 +1,1 @@
+Vite 8 as dev server & builder (`vite.config.ts` uses `vite-plugin-singlefile` to bundle everything into one HTML file; `build.target` = es2020); Phaser 3.87 for procedural mine rendering; `@novus/shared` as the single source of truth for game rules and shape generation (`asteroidSeed`, `asteroidShape`, `asteroidStartingNodes`); Vitest for tests (`describe/it/expect`).

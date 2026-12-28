@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: design_docs
+title: Novus-9 Design & Technical Documentation
+scope:
+    - docs/
+    - mirofish/novus9-launch/
+source_files: []
+depends_on: []
+related_to:
+    - path: art_assets
+      reason: docs/spec-art-assets.md documents the sprite-strip/gltF pipeline implemented by art/*.py scripts using matching asset naming.
+kk_module_id: 6a728dd9-24df-4795-a15f-300860a8d4da
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 1d4f9cdd-c047-4346-95aa-05170e6478e6
+        title: Novus-9 Design & Technical Documentation
+    coding_conventions:
+        id: 4d80dc90-9550-4c65-96b4-e718e7c924f1
+        title: Novus-9 Design & Technical Documentation
+    overview:
+        id: 0c49cb5e-f385-4a38-9454-d0ff642377d5
+        title: Novus-9 Design & Technical Documentation
+    tech_stack:
+        id: fbe9dc76-f030-4b23-b914-f16461bd0c12
+        title: Novus-9 Design & Technical Documentation
+    unique_setup_and_commands:
+        id: f36d46e8-72a8-419c-89bf-dfb42a021b0e
+        title: Novus-9 Design & Technical Documentation

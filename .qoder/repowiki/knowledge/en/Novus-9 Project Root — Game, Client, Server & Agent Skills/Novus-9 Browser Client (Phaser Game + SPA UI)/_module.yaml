@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: client_app
+title: Novus-9 Browser Client (Phaser Game + SPA UI)
+scope:
+    - apps/client/
+source_files: []
+depends_on: []
+related_to:
+    - path: server_app
+      reason: Phaser SPA REST + WSS client calls the Express server's endpoints for multiplayer state and authentication.
+kk_module_id: 775630ea-b234-4d3d-9f92-0fe7840ae516
+kk_cards:
+    architecture_design:
+        id: 868dc156-ed11-46fe-b2cc-19bab5898995
+        title: Novus-9 Browser Client (Phaser Game + SPA UI)
+    coding_conventions:
+        id: 44021aff-04b2-4074-8130-c12b62a47637
+        title: Novus-9 Browser Client (Phaser Game + SPA UI)
+    overview:
+        id: 7ad8cbd3-8880-437c-91ec-e6046ab0fa88
+        title: Novus-9 Browser Client (Phaser Game + SPA UI)
+    tech_stack:
+        id: 9d191dd5-6b4f-4762-b5be-fbe5b62d30b7
+        title: Novus-9 Browser Client (Phaser Game + SPA UI)
+    unique_setup_and_commands:
+        id: 1ab24970-3841-4236-bbfd-e236cd825ceb
+        title: Novus-9 Browser Client (Phaser Game + SPA UI)

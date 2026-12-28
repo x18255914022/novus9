@@ -1,0 +1,11 @@
+{
+  "requests": [
+    {
+      "prompt": "A horizontal strip of 3 separate sci-fi weapon icons in a row: blade, rifle, heavy cannon; blue sleek style; crisp pixel art, transparent background, no text",
+      "aspect_ratio": "3:1",
+      "area": "2K",
+      "output_format": "png",
+      "output_file": "weapons-vortex.png"
+    }
+  ]
+}

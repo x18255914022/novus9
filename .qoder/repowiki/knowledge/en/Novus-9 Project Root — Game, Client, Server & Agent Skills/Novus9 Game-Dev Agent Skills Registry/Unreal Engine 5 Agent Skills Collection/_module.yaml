@@ -1,0 +1,33 @@
+schema_version: 1
+module_path: agent_skills/unreal_skills
+title: Unreal Engine 5 Agent Skills Collection
+scope:
+    - .agents/skills/unreal-behavior-trees/
+    - .agents/skills/unreal-blueprints/
+    - .agents/skills/unreal-cpp-gameplay/
+    - .agents/skills/unreal-enhanced-input/
+    - .agents/skills/unreal-niagara/
+    - .agents/skills/unreal-packaging/
+source_files: []
+depends_on: []
+related_to:
+    - path: agent_skills/publishing_platforms
+      reason: steam-publish/ builds on UE5 packaging workflow defined in unreal-blueprints/ and unreal-cpp-gameplay/ skills to produce and upload SteamPipe releases.
+kk_module_id: 4c67fa1c-4b9e-4b84-b997-c22327ea3e7c
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 2a5bbf75-8aa8-4972-8720-5435b8f5ca8e
+        title: Unreal Engine 5 Agent Skills Collection
+    coding_conventions:
+        id: 63645426-2da2-47d0-822f-18f539e2a9b3
+        title: Unreal Engine 5 Agent Skills Collection
+    overview:
+        id: 8c12fa1f-65e9-4aca-ad45-daa4da1960c5
+        title: Unreal Engine 5 Agent Skills Collection
+    tech_stack:
+        id: 10772d6b-5940-478c-8a59-eace0fb9c085
+        title: Unreal Engine 5 Agent Skills Collection
+    unique_setup_and_commands:
+        id: 9f1c92bb-dd9a-4213-8c1d-5c46841fff7d
+        title: Unreal Engine 5 Agent Skills Collection

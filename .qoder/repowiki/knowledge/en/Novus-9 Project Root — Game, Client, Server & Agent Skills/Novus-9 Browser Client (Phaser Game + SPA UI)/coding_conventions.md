@@ -1,0 +1,11 @@
+- All game logic (ore consumption, yield, mega-vein math, storage capacity) is imported from `@novus/shared` and never recomputed locally — modules only compose it via functions like `consumeVein`, `addDrops`, `syncPendingDrill`.
+- Network requests go through the module-level `request()` helper which injects the `Authorization: Bearer <token>` header and calls `syncServerTimeFromResponse`; direct `fetch` calls in application code are avoided outside tests.
+- Optimistic UI updates use an out-band outcome value (e.g. `TapOutcome` returned by `store.tap(...)`) instead of subscribing, so the caller can render floating numbers immediately before the flush batch is scheduled.
+- UI rendering is observer-driven: consumers call `store.subscribe(cb)` and each listener re-renders its own subtree; there is no central render loop in the view layer.
+- DOM event handlers are attached by walking `querySelectorAll('[data-*]')` selectors inside the rendering function rather than via class fields or framework bindings.
+- Timer-based behavior (tap flush, visibility polling, interval countdowns) uses `window.setInterval`/`clearTimeout` and is driven off `serverNow()` so time-sensitive logic stays bound to synced server time.
+- Cards rendered by screens combine the design-system primitive `c-panel` with the semantic `card` class and optional `item lvl-N` modifier, so layout comes from `c-panel` while level tint and glow come from `.card.item.lvl-N`.
+- CSS custom properties in `src/styles.css` mirror the palette/typography values declared in `@novus/shared`; equality between them is asserted by `apps/client/test/design-system.test.ts`.
+- Pure visual tuning constants are grouped in a `tuning.ts` file under the feature directory and referenced via typed constants (`ASTEROID_*`), separating shape definition in `@novus/shared` from visual knobs owned by the client module.
+- Preview pages live beside their feature under `preview/<feature>.html` + `<feature>.ts`, use the same `@novus/shared` palette tokens for colors, and print every numeric handle from the module they exercise.
+- Weekly micro-season state follows a small view-type pattern: `MicroSeasonView` is imported from `./week`, consumed by both `hud.ts` (strip rows) and `screens.ts` (summary), with data fetched once via `request('GET', '/api/season')`.

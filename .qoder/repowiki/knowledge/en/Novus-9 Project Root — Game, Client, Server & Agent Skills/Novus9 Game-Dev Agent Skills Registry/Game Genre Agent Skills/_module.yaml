@@ -1,0 +1,32 @@
+schema_version: 1
+module_path: agent_skills/project_genres
+title: Game Genre Agent Skills
+scope:
+    - .agents/skills/card-game/
+    - .agents/skills/fps-shooter/
+    - .agents/skills/game-jam/
+    - .agents/skills/prototype-fast/
+    - .agents/skills/puzzle/
+    - .agents/skills/roguelike/
+    - .agents/skills/rpg/
+    - .agents/skills/survival-crafting/
+    - .agents/skills/tower-defense/
+    - .agents/skills/visual-novel/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6a3f4c25-bc19-4d3a-b2d5-42e86479c816
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: e59fa93a-5e82-4bff-b838-a73f82a7f177
+        title: Game Genre Agent Skills
+    coding_conventions:
+        id: 34a73f18-f1ac-492c-947c-2b1f090c870c
+        title: Game Genre Agent Skills
+    overview:
+        id: d1ddf302-f43b-4b11-9734-5603a4392733
+        title: Game Genre Agent Skills
+    tech_stack:
+        id: a2fbfb59-9e30-400c-99ba-ab7b1066b722
+        title: Game Genre Agent Skills

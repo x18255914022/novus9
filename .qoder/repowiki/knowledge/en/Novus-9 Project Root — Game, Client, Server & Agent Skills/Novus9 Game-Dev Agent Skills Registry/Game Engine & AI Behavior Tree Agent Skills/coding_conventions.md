@@ -1,0 +1,4 @@
+- Each skill directory is organized as a top-level `SKILL.md` plus a `references/` folder of Markdown handbooks.
+- Skills that interact with external projects include an `agents/openai.yaml` hook to connect the prompt to an AI assistant.
+- Engine-specific tools live in a `scripts/` directory as small Python helpers (e.g., project validators, code generators).
+- Asset scaffolding and sample source for playable engines is placed under `assets/starter/` with CI and packaging scripts nearby.

@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: shared_library
+title: Shared Game State & Simulation Model
+scope:
+    - shared/
+source_files: []
+depends_on: []
+related_to:
+    - path: client_app
+      reason: Client imports shared TS model types (game config, RNG, sessions) so store matches the server's authoritative logic.
+    - path: server_app
+      reason: Server uses the shared TS model, game config and deterministic simulation functions as its authoritative domain layer.
+kk_module_id: 1c67b4c5-7923-4d6d-a3c1-610fea9e6a86
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: bb97d657-5688-4710-8b01-8ca9745355a4
+        title: Shared Game State & Simulation Model
+    coding_conventions:
+        id: 4d07b485-5ff6-4980-ba91-21b7c59aaa61
+        title: Shared Game State & Simulation Model
+    overview:
+        id: 8bc05944-50df-468a-b275-e78bbce76053
+        title: Shared Game State & Simulation Model
+    tech_stack:
+        id: 1317a369-e80f-41ee-a552-1d2adc9fedee
+        title: Shared Game State & Simulation Model

@@ -1,0 +1,1 @@
+Node.js ESM server using Express 4 for HTTP, `ws` 8 for server-side WebSocket broadcasting, and `better-sqlite3` 11 for synchronous SQLite persistence with WAL enabled. Authentication uses HMAC-SHA256 against Telegram `WebAppData` and VK app parameters; dev-mode bypass is gated by `ALLOW_DEV_AUTH=1` or non-production `NODE_ENV`.

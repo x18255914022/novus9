@@ -1,0 +1,1 @@
+Run with `npm run dev` (tsx watch `src/index.ts`) during development or `npm start` for production. The server reads `DB_PATH` (defaults to `data/novus.sqlite`, auto-created) and `PORT` (default 3000). Required environment variables include `TG_BOT_TOKEN`, `VK_APP_SECRET`, `DESANT_SECRET`, `SECOND_GAME_URL`; set `ALLOW_DEV_AUTH=1` to enable signature-less developer login.

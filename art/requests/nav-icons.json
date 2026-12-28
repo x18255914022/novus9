@@ -1,0 +1,59 @@
+{
+  "requests": [
+    {
+      "tool": "create_image_pixen",
+      "prompt": "asteroid rock with glowing cyan crystal veins, space mine icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "width": 32,
+      "height": 32,
+      "no_background": true,
+      "outline": "selective outline",
+      "detail": "low detail",
+      "seed": 901,
+      "output_file": "nav-mine.png"
+    },
+    {
+      "tool": "create_image_pixen",
+      "prompt": "small space base station building with dome and antenna, base icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "width": 32,
+      "height": 32,
+      "no_background": true,
+      "outline": "selective outline",
+      "detail": "low detail",
+      "seed": 902,
+      "output_file": "nav-base.png"
+    },
+    {
+      "tool": "create_image_pixen",
+      "prompt": "mining drill machine with spiral drill bit, drill icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "width": 32,
+      "height": 32,
+      "no_background": true,
+      "outline": "selective outline",
+      "detail": "low detail",
+      "seed": 903,
+      "output_file": "nav-drill.png"
+    },
+    {
+      "tool": "create_image_pixen",
+      "prompt": "radio antenna tower with signal waves, communications icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "width": 32,
+      "height": 32,
+      "no_background": true,
+      "outline": "selective outline",
+      "detail": "low detail",
+      "seed": 904,
+      "output_file": "nav-comm.png"
+    },
+    {
+      "tool": "create_image_pixen",
+      "prompt": "astronaut pilot helmet, profile icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "width": 32,
+      "height": 32,
+      "no_background": true,
+      "outline": "selective outline",
+      "detail": "low detail",
+      "seed": 905,
+      "output_file": "nav-profile.png"
+    }
+  ]
+}

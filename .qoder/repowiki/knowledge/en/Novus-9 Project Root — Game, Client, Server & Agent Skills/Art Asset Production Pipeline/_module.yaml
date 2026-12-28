@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: art_assets
+title: Art Asset Production Pipeline
+scope:
+    - art/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c0b9f688-9e4f-425a-a99e-607abf19d46b
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: bb6f05d4-6fce-4591-ba33-44817d8a20fc
+        title: Art Asset Production Pipeline
+    coding_conventions:
+        id: cf74656b-a0ee-45e3-90ad-291c08dd65f4
+        title: Art Asset Production Pipeline
+    overview:
+        id: 9402763d-b77d-4c4d-a1bc-6a149991afd2
+        title: Art Asset Production Pipeline
+    tech_stack:
+        id: d20c2a61-9c3d-4e42-991e-025d0880a840
+        title: Art Asset Production Pipeline
+    unique_setup_and_commands:
+        id: 445400b1-e1bc-4bdd-b76b-6b3f16b854bb
+        title: Art Asset Production Pipeline

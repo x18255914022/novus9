@@ -1,0 +1,1 @@
+Documentation-driven AI agent skills for Unity 6.3 LTS covering gameplay and tooling topics such as scripting, physics, animation, input, navmesh, ScriptableObjects, builds, and 2D tilemaps.

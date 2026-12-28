@@ -1,0 +1,1 @@
+Python-driven pipeline for generating, normalizing, and re-coloring the game's pixel-art assets: sprite strips from prompt JSONs, a glTF model build script, and ramp-based recoloring of ore/enhancer icons.

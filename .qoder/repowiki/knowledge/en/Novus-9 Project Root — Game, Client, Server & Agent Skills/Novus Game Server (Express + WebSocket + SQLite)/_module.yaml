@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: server_app
+title: Novus Game Server (Express + WebSocket + SQLite)
+scope:
+    - apps/server/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: fe1e1a60-a857-43e0-b689-87117767b7db
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 3df3972c-c08f-47ff-a0e4-b79884f3f3c8
+        title: Novus Game Server (Express + WebSocket + SQLite)
+    coding_conventions:
+        id: 2b40e149-b44a-4ac8-90d0-ede66d5d0356
+        title: Novus Game Server (Express + WebSocket + SQLite)
+    overview:
+        id: f73ac13f-abde-4960-aff8-c6c31b43d48d
+        title: Novus Game Server (Express + WebSocket + SQLite)
+    tech_stack:
+        id: 36addb6d-da61-46ee-8547-73554a35525b
+        title: Novus Game Server (Express + WebSocket + SQLite)
+    unique_setup_and_commands:
+        id: fc50fcee-7327-49ea-824e-9da2a50081ed
+        title: Novus Game Server (Express + WebSocket + SQLite)

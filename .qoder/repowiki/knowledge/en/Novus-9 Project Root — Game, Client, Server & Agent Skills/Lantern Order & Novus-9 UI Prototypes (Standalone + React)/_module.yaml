@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: ui_prototypes
+title: Lantern Order & Novus-9 UI Prototypes (Standalone + React)
+scope:
+    - ui-prototype/
+    - ui-prototype-current/
+source_files: []
+depends_on: []
+related_to:
+    - path: deliverables
+      reason: ui-prototype-current build artifacts were frozen into the deliverables/ snapshots of released theme copies.
+kk_module_id: 3fc2f336-64a2-4b7e-99bf-66920b572eae
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: f3d645b5-56d7-4953-85a8-137e43e57402
+        title: Lantern Order & Novus-9 UI Prototypes (Standalone + React)
+    coding_conventions:
+        id: 2b18e9f0-d303-4897-ac63-2e4ed25a4df7
+        title: Lantern Order & Novus-9 UI Prototypes (Standalone + React)
+    overview:
+        id: c82fe792-13ca-4f67-a34a-c2a47cf88ba0
+        title: Lantern Order & Novus-9 UI Prototypes (Standalone + React)
+    tech_stack:
+        id: 236e67d2-9c67-4c22-a0f1-81e32ca0ef5e
+        title: Lantern Order & Novus-9 UI Prototypes (Standalone + React)
+    unique_setup_and_commands:
+        id: 157a248b-3d70-4cb3-bb11-f4dc01523c44
+        title: Lantern Order & Novus-9 UI Prototypes (Standalone + React)

@@ -1,0 +1,11 @@
+{
+  "requests": [
+    {
+      "prompt": "A horizontal strip of 5 separate mining drill icons in a row, equal spacing, each icon centered inside its own equal-width fifth of the canvas with clear gaps between icons and clear margins at both ends, from simple to advanced (pickaxe, hand drill, drill rig, tracked drill, advanced drill); crisp pixel art, transparent background, no text",
+      "aspect_ratio": "3:1",
+      "area": "2K",
+      "output_format": "png",
+      "output_file": "drills.png"
+    }
+  ]
+}

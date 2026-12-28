@@ -1,0 +1,3 @@
+- TypeScript path aliases are centralized in the root `tsconfig.base.json` so children avoid relative import chains.
+- Test files under each `src/test/` are discovered via the root `vitest.config.ts` rather than per-package configs.
+- Cross-cutting types (game model, config, RNG interface) live exclusively in `shared_library` and are re-exported through its barrel so both server and client consume one contract.

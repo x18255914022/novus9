@@ -1,0 +1,5 @@
+- Every skill's `SKILL.md` opens with YAML front-matter setting `name` (matching the folder) and a one-sentence `description` prefixed with "Unity 6.3 LTS" scope.
+- A "## When to use" block immediately follows the title, listing affirmative triggers and explicitly naming `## Not for` / related skills that belong elsewhere.
+- API surface references pin the exact Unity 6000.3 class/member (`Rigidbody2D.linearVelocity`, `FindAnyObjectByType`, `BuildPipeline.BuildPlayer`) rather than generic terms, and obsolete members are called out in a dedicated "Gotchas" section.
+- Cross-references to other knowledge live in `references/*.md` files and are pulled in from `SKILL.md` with absolute Markdown links like `references/foo.md`; utility programs live under `scripts/` and are invoked via `python scripts/...`.
+- Python helper scripts opt in to strict annotations via `from __future__ import annotations`, parse CLI args with `argparse`, and document their read-only / no-write contract in the docstring.

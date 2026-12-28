@@ -1,0 +1,1 @@
+Four cooperating AI agent skills that detect a project's engine and dispatch work across game documentation, autonomous game building, design-doc authoring, and consistent art asset production with QA and provenance.

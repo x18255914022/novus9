@@ -1,0 +1,11 @@
+{
+  "requests": [
+    {
+      "prompt": "Interior of a small asteroid base hall, red industrial faction style, dark, low contrast background, crisp pixel art, limited palette, no text, no characters",
+      "aspect_ratio": "9:16",
+      "area": "2K",
+      "output_format": "png",
+      "output_file": "base-crystal.png"
+    }
+  ]
+}

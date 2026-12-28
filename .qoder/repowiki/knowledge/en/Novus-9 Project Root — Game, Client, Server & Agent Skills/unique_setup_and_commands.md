@@ -1,0 +1,1 @@
+Root `npm run dev:server` / `dev:client` / `build` / `test` / `e2e` delegate to the corresponding workspace script via `-w @novus/server|@novus/client` — there is no top-level build, each child owns its own toolchain.

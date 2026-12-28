@@ -1,0 +1,1 @@
+Browser client for Novus-9 built on Phaser 3 with a single-file Vite build, managing auth flow, local offline tap batching, multiplayer game state, an asteroid shape/2.5D projection renderer, and week micro-season HUD.

@@ -1,0 +1,17 @@
+{
+  "tool": "create_image_pixen",
+  "params": {
+    "width": 32,
+    "height": 32,
+    "no_background": true,
+    "outline": "selective outline",
+    "detail": "low detail"
+  },
+  "requests": [
+    {
+      "prompt": "small space ore refinery station building with processing vat and pipes, ore processing station icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "seed": 1101,
+      "output_file": "structure-processor.png"
+    }
+  ]
+}

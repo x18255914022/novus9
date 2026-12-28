@@ -1,0 +1,1 @@
+Each prototype runs standalone — open `prototype/index.html` in a browser or serve it with `python -m http.server 8765 --bind 127.0.0.1`. To generate screenshot archives under `last/screens/`: `pip install -r last/requirements.txt && playwright install chromium && python last/capture_screens.py`.

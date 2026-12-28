@@ -1,0 +1,1 @@
+`web-game-playtest/SKILLS.md` documents running the bundled driver from the skill's own directory: `node scripts/playtest.mjs --file <HTML>` for offline standalone pages, `node scripts/playtest.mjs http://127.0.0.1:5173 --plan pickup.json --out run-01` for a dev-server game, with exit codes 0 / 1 / 2 and a `report.json` artifact describing browser version and per-step failures.

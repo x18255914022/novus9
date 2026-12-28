@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: agent_skills/publishing_platforms
+title: Game Publishing Platform Agent Skills (itch.io & Steam)
+scope:
+    - .agents/skills/itch-publish/
+    - .agents/skills/steam-publish/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d8821710-0e62-4611-aab0-5cd74f844d48
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: 85c0fc44-4c8e-4579-ab28-77c7c437d31f
+        title: Game Publishing Platform Agent Skills (itch.io & Steam)
+    coding_conventions:
+        id: 464ad006-9059-4831-b250-e8dd16cc9afc
+        title: Game Publishing Platform Agent Skills (itch.io & Steam)
+    overview:
+        id: 002537c6-b328-416f-a138-52b90ecc135e
+        title: Game Publishing Platform Agent Skills (itch.io & Steam)
+    tech_stack:
+        id: 3bac0496-1b9a-406b-931a-346bfdfec765
+        title: Game Publishing Platform Agent Skills (itch.io & Steam)

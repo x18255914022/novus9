@@ -1,0 +1,1 @@
+Markdown-based agent prompts with embedded Python pseudocode snippets; `tower-defense` includes a small validation script (`scripts/td_curve_check.py`) invoked as `python3 scripts/td_curve_check.py waves.json`.

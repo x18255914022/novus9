@@ -1,0 +1,42 @@
+{
+  "tool": "create_image_pixen",
+  "params": {
+    "width": 32,
+    "height": 32,
+    "no_background": true,
+    "outline": "single color black outline",
+    "detail": "low detail"
+  },
+  "shapes": [
+    {
+      "level": 1,
+      "seed": 1007,
+      "prompt": "small ornate crystal socket with two gems and metal rim, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 2,
+      "seed": 1006,
+      "prompt": "small simple crystal socket with one glowing gem, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 3,
+      "seed": 1009,
+      "prompt": "radiant crystal artifact with large central gem and wing-like metal frame, symmetric, glowing energy, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 4,
+      "seed": 1008,
+      "prompt": "ornate crystal socket artifact with large central gem and small side gems, symmetric, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 5,
+      "seed": 1010,
+      "prompt": "magnificent crown-like crystal artifact with huge radiant gem core, elaborate symmetric metalwork, sparkles, grayscale monochrome, crisp pixel art, centered icon, no text"
+    }
+  ],
+  "tint": {
+    "note": "Раскраска по яркости, 8 ступеней; рампы: might — красная, precision — синяя, flow — зелёная, resonance — фиолетовая.",
+    "types": ["might", "precision", "flow", "resonance"],
+    "output_pattern": "apps/client/src/assets/enhancer-<type>-<level>.png"
+  }
+}

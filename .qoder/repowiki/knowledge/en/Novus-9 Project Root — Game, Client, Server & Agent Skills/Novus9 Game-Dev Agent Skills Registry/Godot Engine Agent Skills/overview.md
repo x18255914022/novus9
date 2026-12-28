@@ -1,0 +1,1 @@
+Agent instruction packages (SKILL.md plus references/assets) for Godot 4 features — GDScript, C#, nodes, signals, physics, multiplayer, export, shaders, UI, tilemap, resources, audio, animation, 2D/3D, and performance.

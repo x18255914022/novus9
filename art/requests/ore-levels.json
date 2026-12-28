@@ -1,0 +1,42 @@
+{
+  "tool": "create_image_pixen",
+  "params": {
+    "width": 32,
+    "height": 32,
+    "no_background": true,
+    "outline": "single color black outline",
+    "detail": "low detail"
+  },
+  "shapes": [
+    {
+      "level": 1,
+      "seed": 1001,
+      "prompt": "small single raw crystal shard, simple small ore chunk, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 2,
+      "seed": 1002,
+      "prompt": "small cluster of two raw crystal shards, ore chunk, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 3,
+      "seed": 1004,
+      "prompt": "large ornate cluster of raw crystals with many sharp shards and inner glow, ore chunk, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 4,
+      "seed": 1005,
+      "prompt": "majestic crown-like formation of large radiant crystals with bright sparkles, ore chunk, grayscale monochrome, crisp pixel art, centered icon, no text"
+    },
+    {
+      "level": 5,
+      "seed": 1003,
+      "prompt": "cluster of three sharp raw crystals with glowing core, ore chunk, grayscale monochrome, crisp pixel art, centered icon, no text"
+    }
+  ],
+  "tint": {
+    "note": "Серая форма раскрашивается по яркости: нормализация по 4–96 процентилям, 8 ступеней, рампы от ORE_HEX; для black своя тёмная рампа.",
+    "colors": ["red", "blue", "green", "black", "rare"],
+    "output_pattern": "apps/client/src/assets/ore-<color>-<level>.png"
+  }
+}

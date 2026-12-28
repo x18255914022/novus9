@@ -1,0 +1,5 @@
+- Every skill starts with a YAML frontmatter block declaring `name` (the slug, e.g. `roblox-luau`) and `description` used as the system prompt.
+- Each skill's description ends with a `Not for X (roblox-y)` exclusion list pointing to sibling skills, keeping concerns separated.
+- Skills include a `Workflow` numbered list whose final step is "check before reporting" via static tools or the Studio MCP server, documenting expected evidence.
+- Cross-references between skills use backtick skill names (e.g. `` `roblox-networking` ``) rather than absolute paths.
+- Version notes are appended at the end of each `SKILL.md` listing the API/source verification date and pinned tool versions checked against the docs source URL.

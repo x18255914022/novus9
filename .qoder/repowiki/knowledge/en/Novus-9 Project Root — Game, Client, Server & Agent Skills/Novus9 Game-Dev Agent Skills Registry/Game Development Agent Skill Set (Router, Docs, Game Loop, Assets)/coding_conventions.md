@@ -1,0 +1,6 @@
+- Each skill packages its instructions as frontmatter `--- name / description ---` followed by narrative sections in `SKILL.md`, which the host resolves as `<skill-name>/SKILL.md`.
+- Procedural detail is kept out of `SKILL.md` and linked from it into `references/` files (e.g. `workflow-modes.md`, `doc-rules.md`, `engine-detection.md`, `raster-pipeline.md`), keeping the entry point concise.
+- Executable scripts are invoked relative to the skill's install path rather than from CWD, using `python3`/`python` where available and relying on PEP 723 inline requirements or `uv run` for dependencies.
+- Scripts encode their contracts via exit codes: exit 0 on success, non-zero on failure (e.g. checker exits 1 for doc issues, 2 for wrong path/GDD name; `asset_report.py` exits 1 when a constraint fails).
+- Mode/variant selection is exposed as a table in the SKILL (workflow modes A–F, effort levels Quick Play/ Arcade/ Overdrive/ Insane/ Ultra, production paths), driving which subsection of `references/` is read next.
+- Every shipped artifact records provenance — manifest entries or decision rows with `[ASSUMPTION]`, source URL/tool, license, generation note, edit history — instead of embedding attribution in filenames.

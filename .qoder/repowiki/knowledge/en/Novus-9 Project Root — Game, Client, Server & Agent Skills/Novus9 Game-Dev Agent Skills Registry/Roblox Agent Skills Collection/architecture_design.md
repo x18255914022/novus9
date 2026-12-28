@@ -1,0 +1,8 @@
+Each sub-directory under `.agents/skills/` is a self-contained `SKILL.md` (YAML frontmatter + prose) defining one skill; the file name becomes the skill slug (e.g. `roblox-networking`). Skills are grouped by Roblox subsystem rather than code module.
+
+- Optional `agents/openai.yaml` in a subset of skills (`roblox-characters`, `roblox-networking`, `roblox-physics`, `roblox-simulator-economy`, `roblox-studio-workflow`, `roblox-ui`) declares `interface.display_name`, `short_description`, and `default_prompt` so the OpenAI-facing agent router can surface them.
+- Optional `references/` holds cross-referenced detail documents read by the main `SKILL.md` (e.g. `lifecycle-and-animation.md`, `sessions-and-limits.md`, `client-server.md`, `validation-and-testing.md`, `queries-and-ownership.md`, `formulas.md`, `server-patterns.md`, `studio-mcp.md`, `studio-verification.md`, `input-navigation.md`, `responsive-layout.md`).
+- `roblox-simulator-economy` additionally ships runnable pure-Luau scripts under `scripts/` (`balance.luau`, `economy_math.luau`, `test_economy_math.luau`) intended to be executed standalone via Lune for pacing math verification; this is the only skill with executable assets.
+- A sibling `assets/inventory-quality-test.*.json` project bundle in `roblox-ui` provides a sample Rojo project for build checking.
+
+Dependency direction is one-way: skills describe Roblox subsystems and link to related skills via their `## Related skills` sections, but none of the markdown files import code from another skill directory at runtime. The `roblox-*` prefix on every skill keeps these Roblox-specific guides distinct from engine-neutral skills outside this scope.

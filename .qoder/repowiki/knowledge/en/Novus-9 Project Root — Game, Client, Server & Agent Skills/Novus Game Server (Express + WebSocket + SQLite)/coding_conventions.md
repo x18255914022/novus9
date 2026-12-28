@@ -1,0 +1,5 @@
+- Configuration is consumed through a single `ServerConfig` object produced by `configFromEnv`, rather than reading `process.env` directly inside route handlers.
+- Request identity is resolved once in the `/api` router middleware and attached to `req.playerId` / `req.token`, so downstream handlers read credentials off the request object.
+- Player mutations go through `settle(load(db, id), now, rng, newId)` followed by an explicit `save(...)`, keeping state mutation separate from I/O.
+- Inbound client fields are validated with explicit type checks (e.g. `Number.isInteger`, bounds against `MAX_TAP_BATCH`, `VEIN_SPOTS`) before being trusted, returning `{ error: 'bad taps' }` on rejection.
+- Runtime behavior is driven by injected `AppContext` fields (`now`, `rng`, `hub`, `limiter`) instead of calling `Date.now()` or requiring services directly, which keeps handlers testable.

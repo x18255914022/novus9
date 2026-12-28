@@ -1,0 +1,5 @@
+- Screen declarations follow a two-part convention: an entry `{ id: 'XX', name: '...', file: '<lowercase-id>' }` in `<group>/index.js`, paired with a sibling `<lowercase-id>.js` that calls `Proto.screen('XX', { mount, triggers })`.
+- CSS selectors are scoped by prefixing every rule with the screen id token (e.g. `a1-`, `b1-`, `c4-`) and reading colors/sizing exclusively from `css/tokens.css` variables.
+- Screens return a cleanup function from `mount(root)` to dispose timers and subscriptions when the shell unmounts them.
+- UI fragments and strings are assembled through `Proto.el(html)`, `Proto.icon(name)`, `Proto.fmt(n)`, and `Proto.esc(text)` rather than direct `innerHTML`.
+- Cross-screen data lives in the in-memory store exposed via `Proto.state.get/setTrackedQuest/setWaypoint/update/subscribe/onReset`, avoiding module-scoped local state.

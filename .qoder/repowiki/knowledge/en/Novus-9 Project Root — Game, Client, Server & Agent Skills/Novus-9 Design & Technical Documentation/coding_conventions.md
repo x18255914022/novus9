@@ -1,0 +1,4 @@
+- Section root pages use a dedicated `index.md` that acts as a hub listing all sibling topic pages with relative Markdown links.
+- Wiki pages are authored as standalone Markdown files using single-level `#` headings per topic and cross-linking via relative `./file-name.md` paths rather than absolute wiki URLs.
+- Date-stamped files in `superpowers/plans/` and `superpowers/specs/` follow the `YYYY-MM-DD-topic.md` naming scheme.
+- MiroFish simulation artifacts in `mirofish/novus9-launch/package/` (manifest, seed description, requirement notes) are treated as derived artifacts consumed by the `render-seed.mjs` generator rather than editable source.

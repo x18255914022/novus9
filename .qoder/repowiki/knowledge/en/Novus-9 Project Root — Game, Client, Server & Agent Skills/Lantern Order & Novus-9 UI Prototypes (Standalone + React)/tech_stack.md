@@ -1,0 +1,1 @@
+`ui-prototype`: vanilla ES5-style JS, pure CSS custom properties, inline SVG icons, no build step; runs directly from `file://` or a simple HTTP server. `ui-prototype-current`: React 18.3 + ReactDOM 18, Tailwind CSS 3.4, PostCSS + Autoprefixer, Lucide React icons, served/built by Vite 5.

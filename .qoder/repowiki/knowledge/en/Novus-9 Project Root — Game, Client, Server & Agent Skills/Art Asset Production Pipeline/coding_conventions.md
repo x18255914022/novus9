@@ -1,0 +1,4 @@
+- Every generatable asset is described in both prose (`prompts.md`) and a sibling `art/requests/<name>.json` carrying the exact prompt text plus `aspect_ratio`, `output_format`, and `area` fields.
+- Sprite strips are generated at 3:1 aspect ratio and later sliced to the required number of equal-width frames by an external normalizer, never split inside the generator.
+- Per-group color ramps are declared as ordered lists of hex stops (`EXPECTED_RAMP`) and validated on every run before any modification; a round-trip guard prevents idempotent reruns from degrading sprites.
+- Model-building helpers are grouped in a small, dependency-free module under `models/<asset>/` (build, preview, verify) that reads from `SRC.parent` / `SRC` constants rather than CLI args.

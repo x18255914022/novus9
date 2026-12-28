@@ -1,0 +1,34 @@
+schema_version: 1
+module_path: agent_skills/framework_agnostic_gameplay
+title: Framework-Agnostic Gameplay Skills
+scope:
+    - .agents/skills/audio-design/
+    - .agents/skills/camera-systems/
+    - .agents/skills/dialogue-systems/
+    - .agents/skills/input-systems/
+    - .agents/skills/level-design/
+    - .agents/skills/platformer/
+    - .agents/skills/procedural-gen/
+    - .agents/skills/shader-programming/
+    - .agents/skills/save-systems/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: efbfb402-1361-4bda-9a6c-ebee47557f98
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: f9a42552-6304-4b50-8b09-5f24433a0425
+        title: Framework-Agnostic Gameplay Skills
+    coding_conventions:
+        id: 70d4bab4-af57-4aa8-aa0e-736eadabe8e7
+        title: Framework-Agnostic Gameplay Skills
+    overview:
+        id: d076b9ca-dfe2-4ae9-ba7b-17b494efcb91
+        title: Framework-Agnostic Gameplay Skills
+    tech_stack:
+        id: cc9a82c3-a504-481a-8361-a0dd6e9a9815
+        title: Framework-Agnostic Gameplay Skills
+    unique_setup_and_commands:
+        id: 9ac6a7fe-198f-4699-b40f-b91a662544c9
+        title: Framework-Agnostic Gameplay Skills

@@ -1,0 +1,1 @@
+Ebitengine skill targets Go-based games (with GitHub Actions and macOS packaging script); Defold skill ships Python project validation scripts; remaining skills (Bevy ECS, Love2D, Pygame, Behavior Trees/Utility AI) are prompt-only.

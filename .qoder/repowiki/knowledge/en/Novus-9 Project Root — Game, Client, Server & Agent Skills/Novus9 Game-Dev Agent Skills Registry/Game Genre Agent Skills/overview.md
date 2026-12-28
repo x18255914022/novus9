@@ -1,0 +1,1 @@
+Agent skill cards defining design rules, workflows, formulas and references for building specific game genres (card, FPS, roguelike, RPG, tower defense, puzzle, survival crafting, visual novel, prototype fast, game-jam).

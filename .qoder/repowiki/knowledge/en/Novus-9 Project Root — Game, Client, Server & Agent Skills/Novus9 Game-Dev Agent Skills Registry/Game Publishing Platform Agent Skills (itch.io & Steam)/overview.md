@@ -1,0 +1,1 @@
+Two agent skills that guide publishing games to itch.io via butler and to Steam via Steamworks/SteamPipe, including build-script validation and CI upload workflows.

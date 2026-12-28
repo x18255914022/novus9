@@ -1,0 +1,1 @@
+Qoder Repo Wiki as authoring source, exported to Markdown under `docs/wiki/`; `scripts/export-repowiki.mjs` performs the regeneration against the Qoder SQLite knowledge DB.

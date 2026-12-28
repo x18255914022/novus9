@@ -1,0 +1,1 @@
+Engine-neutral gameplay skill documents covering platformer, input, dialogue, save, audio, camera, shader, level-design and procedural-gen systems with cross-platform references.

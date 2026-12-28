@@ -1,0 +1,5 @@
+- Each skill starts with a YAML front-matter block declaring `name` and a `description` sentence that also states what it is *not* responsible for.
+- Engine neutrality is enforced by documenting both Godot 4.x and Unity 6.x equivalents for every code example (GDScript ↔ C#, `Time.unscaledDeltaTime` / `engine.time_scale`, `FixedUpdate` / `_physics_process`).
+- Peer dependencies between skills are declared textually in a `Not this skill:` paragraph pointing at the owning skill slug (e.g. `input-systems`, `platformer`, `godot-physics`, `create-game-assets`) instead of through imports or references.
+- Recipes follow a consistent shape: a short `## Workflow` numbered list, followed by `## Patterns` with inline GDScript and C# snippets, then a `## Gotchas` section of edge cases.
+- References are kept as plain Markdown files inside a local `references/` folder and cited from the parent `SKILL.md` with relative paths such as `references/layout-and-flow.md`.

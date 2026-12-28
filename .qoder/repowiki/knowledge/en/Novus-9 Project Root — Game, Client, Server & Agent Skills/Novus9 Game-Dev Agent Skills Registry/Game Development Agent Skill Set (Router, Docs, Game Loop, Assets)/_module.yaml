@@ -1,0 +1,36 @@
+schema_version: 1
+module_path: agent_skills/game_engine_skill
+title: Game Development Agent Skill Set (Router, Docs, Game Loop, Assets)
+scope:
+    - .agents/skills/game-docs/
+    - .agents/skills/game-loop/
+    - .agents/skills/router/
+    - .agents/skills/create-game-assets/
+source_files: []
+depends_on: []
+related_to:
+    - path: agent_skills/unity_skills
+      reason: Router skill dispatches Unity requests into unity-animation/unity-build-pipeline/ unity-csharp-scripting/ sub-skill packages under .agents/skills/unity-*/.
+version_of:
+    - path: agent_skills/unity_skills
+      reason: Router skill dispatches Unity requests into unity-animation/unity-build-pipeline/ etc. sub-skill packages.
+    - path: agent_skills/godot_skills
+      reason: Router skill dispatches Godot requests into godot-2d-movement/ godot-3d-essentials/ and animation sub-skills under .agents/skills/godot-*.
+kk_module_id: 65476cb9-3273-46e0-8998-2121db59136a
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 7837f3df-2438-4189-8301-8263f7992152
+        title: Game Development Agent Skill Set (Router, Docs, Game Loop, Assets)
+    coding_conventions:
+        id: d0ed6bb6-35e0-49b5-a6f1-920cd0ee54ba
+        title: Game Development Agent Skill Set (Router, Docs, Game Loop, Assets)
+    overview:
+        id: 8b86eff5-1360-4855-8bd3-3d3129db150e
+        title: Game Development Agent Skill Set (Router, Docs, Game Loop, Assets)
+    tech_stack:
+        id: 525c49e7-9060-4724-adc4-5c939b58c2c4
+        title: Game Development Agent Skill Set (Router, Docs, Game Loop, Assets)
+    unique_setup_and_commands:
+        id: 3034e5a7-18a9-41e5-98df-d6c7d5c133d0
+        title: Game Development Agent Skill Set (Router, Docs, Game Loop, Assets)

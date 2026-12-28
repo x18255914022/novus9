@@ -1,0 +1,1 @@
+Defines the shared TypeScript model, game configuration, RNG interface, deterministic asteroid generation, and simulation functions for mining, processing, weapons, timers, daily/session systems, and weekly microseasons.

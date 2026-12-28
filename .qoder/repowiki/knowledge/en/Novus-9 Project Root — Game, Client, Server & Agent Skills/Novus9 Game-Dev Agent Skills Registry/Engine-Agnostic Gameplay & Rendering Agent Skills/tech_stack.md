@@ -1,0 +1,1 @@
+Skill definitions written in Markdown with YAML front matter; examples target Godot 4.7–4.8 (GDScript) and Unity 6.3 (C#) side-by-side. One JSON/YAML hook exists at `game-visuals/agents/openai.yaml`.

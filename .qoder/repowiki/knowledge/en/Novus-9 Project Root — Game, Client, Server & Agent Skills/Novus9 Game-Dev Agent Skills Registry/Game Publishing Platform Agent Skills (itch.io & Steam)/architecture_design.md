@@ -1,0 +1,6 @@
+Two sibling skill packages under `.agents/skills/`, each a self-contained Markdown skill document with optional reference notes:
+
+- `itch-publish/SKILL.md` — an LLM-facing skill describing the butler-based publish workflow (`butler push`, channel naming, `--userversion`, dry-run/verify steps). A single reference file `references/butler-ci.md` holds CI install and flag details referenced by the main doc.
+- `steam-publish/SKILL.md` — the Steamworks/SteamPipe counterpart, driving the two-track review flow (store page + SteamPipe build), VDF script authoring, steamcmd upload, beta branching and SetLive promotion. It ships a runnable companion script `scripts/check_steam_build.py` that statically parses and validates `app_build*.vdf` / `depot_build*.vdf` files against Valve's ContentBuilder path rules without network or login access. Reference detail lives in `references/steampipe-build-scripts.md`.
+
+Dependency direction: both SKILL.md files are read-only specifications consumed by agents; `check_steam_build.py` is the only executable artifact and is invoked by name from the SKILL.md's "Patterns" sections as a pre-upload gate. The two skills explicitly cross-reference each other (`steam-publish` points to `itch-publish` for itch targets) so they form a flat, non-nested set of mutually-aware publishing routes.

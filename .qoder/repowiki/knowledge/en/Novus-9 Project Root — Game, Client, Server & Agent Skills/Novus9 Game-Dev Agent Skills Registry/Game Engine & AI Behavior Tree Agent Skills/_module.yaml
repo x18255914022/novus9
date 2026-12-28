@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: agent_skills/other_engines
+title: Game Engine & AI Behavior Tree Agent Skills
+scope:
+    - .agents/skills/ai-behavior-trees-utility-ai/
+    - .agents/skills/bevy-ecs/
+    - .agents/skills/defold-core/
+    - .agents/skills/ebitengine-game/
+    - .agents/skills/love2d-core/
+    - .agents/skills/pygame-core/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 45e30484-c039-4a0b-82a6-044012f9a282
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: a19b0631-aba0-4cb9-8eb2-60bab7e53d5d
+        title: Game Engine & AI Behavior Tree Agent Skills
+    coding_conventions:
+        id: 3dc0c416-9502-4626-a5c6-92a283f7c6de
+        title: Game Engine & AI Behavior Tree Agent Skills
+    overview:
+        id: 5935af64-0971-48c1-a98f-0ae28a164da2
+        title: Game Engine & AI Behavior Tree Agent Skills
+    tech_stack:
+        id: 04148b68-8189-43a4-9fbb-86f917710c6d
+        title: Game Engine & AI Behavior Tree Agent Skills

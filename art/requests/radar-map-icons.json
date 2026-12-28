@@ -1,0 +1,22 @@
+{
+  "tool": "create_image_pixen",
+  "params": {
+    "width": 32,
+    "height": 32,
+    "no_background": true,
+    "outline": "selective outline",
+    "detail": "low detail"
+  },
+  "requests": [
+    {
+      "prompt": "space radar dish scanner with signal waves, radar station icon, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "seed": 1201,
+      "output_file": "structure-radar.png"
+    },
+    {
+      "prompt": "upgrade map icon, connected glowing nodes forming a branching tech tree path, dark space sci-fi, crisp pixel art, limited palette, centered, no text",
+      "seed": 1202,
+      "output_file": "upgrade-map.png"
+    }
+  ]
+}

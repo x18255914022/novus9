@@ -1,0 +1,56 @@
+schema_version: 1
+module_path: root
+title: Novus-9 Project Root — Game, Client, Server & Agent Skills
+scope:
+    - .gitignore
+    - DESIGN.md
+    - package.json
+    - package-lock.json
+    - skills-lock.json
+    - tsconfig.base.json
+    - vitest.config.ts
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 7146bff6-10a0-4148-b23c-70aee2d397db
+kk_cards:
+    architecture_design:
+        id: b217acb4-2441-4c7f-a28f-09e05fb4537f
+        title: Novus-9 Project Root — Game, Client, Server & Agent Skills
+    coding_conventions:
+        id: ac9638a7-5494-47bc-b049-43414be05b84
+        title: Novus-9 Project Root — Game, Client, Server & Agent Skills
+    overview:
+        id: 0b04ab11-e614-4867-8e24-4859a91e1391
+        title: Novus-9 Project Root — Game, Client, Server & Agent Skills
+    tech_stack:
+        id: b18f8031-c00b-44d1-bff3-0655fbf79b09
+        title: Novus-9 Project Root — Game, Client, Server & Agent Skills
+    unique_setup_and_commands:
+        id: 87abc9c9-9bbc-447c-9324-5103e2a9a2d9
+        title: Novus-9 Project Root — Game, Client, Server & Agent Skills
+    build_system:
+        id: 7e8aaa19-88ce-4690-b4de-ecddeba8c72d
+        title: Node/npm Workspaces + Vite Build System
+    configuration_system:
+        id: 0d360e65-6ed1-4e7f-9572-6c60833ab378
+        title: "Novus-9 Configuration System: Shared Constants + Env-Based Server Config + localStorage Settings"
+    dependency_management:
+        id: 8675647f-0389-4b79-a94b-85010e307544
+        title: NPM Workspaces + Lockfiles for Node/TS Monorepo, with skills-lock.json for Agent Skills
+    error_handling:
+        id: 5156fcf9-7eb1-4e4d-8d5b-86ef68e9e4a8
+        title: Error Handling — Express Error Middleware, ApiError, and Toast-Based Client Errors
+    frontend_style:
+        id: 6077e1d4-679a-40d7-9322-a337e16a93c8
+        title: CSS Design-Tokens + Component-Layer Styling (Sci-Fi Terminal) for Novus-9 Client
+    logging_system:
+        id: b2462725-712e-41b8-98f8-4d671ff3fe36
+        title: Logging system — native console.log/error/warn usage without a framework
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system

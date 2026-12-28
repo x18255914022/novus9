@@ -1,0 +1,6 @@
+- Each `SKILL.md` opens with YAML front-matter carrying a `name` and an inline `description` that names the exact problem solved and the exclusion boundary.
+- Exclusion of out-of-scope concerns is expressed explicitly in a `**Not this skill:**` / `**When not to use:**` paragraph naming sibling skills by their front-matter `name`.
+- Workflow guidance is written as numbered steps starting with an inventory/inspection action (e.g. 'Inventory before editing', 'Inspect the project'), followed by design targets and then validation checks.
+- Every skill ends with a `References` section enumerating its `references/*.md` files plus a `Related:` list tying it to other skills by their `name` field.
+- Code examples use engine-pseudocode or small snippets tagged with the target engine (Godot 4.x, Unity 6.x, Phaser 4.x) and note y-axis/sign differences per engine.
+- Version notes at the bottom record exact tool/engine versions checked and source URLs, anchoring claims to reproducible evidence.

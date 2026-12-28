@@ -1,0 +1,1 @@
+Documentation-driven skill definitions consumed by an agent runtime; `platformer` includes a Python utility (`scripts/jump_tuner.py`) for deriving jump constants and validating measured output via command-line arguments such as `--height`, `--apex-time`, `--log` and `--json`.

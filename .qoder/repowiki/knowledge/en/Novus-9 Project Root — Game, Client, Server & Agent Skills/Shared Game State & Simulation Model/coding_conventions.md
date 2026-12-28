@@ -1,0 +1,6 @@
+- Simulation functions are pure state transformers returning `PlayerState | null`, never mutating their input object.
+- Balance parameters live in `config.ts` as exported constants/arrays of length N keyed by level; functions index into them rather than scattering raw literals.
+- Non-deterministic behaviour is funneled through an injected `Rng` interface passed to simulation entry points instead of direct random calls.
+- New features follow a single-file-per-subsystem layout, imported by siblings explicitly and re-exported together through `index.ts`.
+- Deterministic generators document the required ordering of `rng.next()` calls as part of the output contract so step-order changes alter generated shapes.
+- Weekly/time-slot calculations are expressed as small UTC-only date-pure functions (`now: number`) that derive their weekday via modular arithmetic over `DAY_MS`/`WEEK_MS` and a configured anchor offset.

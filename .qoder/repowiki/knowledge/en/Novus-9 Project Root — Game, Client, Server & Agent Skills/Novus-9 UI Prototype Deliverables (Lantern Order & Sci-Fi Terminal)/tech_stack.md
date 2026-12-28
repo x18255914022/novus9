@@ -1,0 +1,1 @@
+Plain HTML5 + CSS3 + vanilla ES modules; Canvas 2D for the mine field and 2.5D base scene; embedded base64 Inter/Tektur OTF fonts; Playwright 1.40+ used only by the screenshot capture script in `last/`.

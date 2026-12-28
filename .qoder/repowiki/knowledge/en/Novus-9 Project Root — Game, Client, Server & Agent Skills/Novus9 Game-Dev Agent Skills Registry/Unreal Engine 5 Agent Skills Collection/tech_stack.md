@@ -1,0 +1,1 @@
+Markdown-only agent-authoring assets targeting Unreal Engine 5.9 (launcher-engine version strings in `EngineAssociation`; examples reference UAT, DataValidation, Automation, Live Coding).

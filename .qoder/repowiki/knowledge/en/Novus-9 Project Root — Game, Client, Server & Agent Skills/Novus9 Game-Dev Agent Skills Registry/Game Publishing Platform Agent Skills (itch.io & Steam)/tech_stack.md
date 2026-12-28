@@ -1,0 +1,1 @@
+Agent skill documents (Markdown front-matter `name`/`description`) plus a Python 3 tool using only the standard library (`argparse`, `os`, `re`, `sys`, `json`) to parse Steamworks KeyValues/VDF scripts.

@@ -1,0 +1,1 @@
+Aggregator of ~80 authoring SKILL.md cards that teach an LLM agent engine-specific and framework-agnostic game development tasks, with a router skill dispatching work to the correct skill.

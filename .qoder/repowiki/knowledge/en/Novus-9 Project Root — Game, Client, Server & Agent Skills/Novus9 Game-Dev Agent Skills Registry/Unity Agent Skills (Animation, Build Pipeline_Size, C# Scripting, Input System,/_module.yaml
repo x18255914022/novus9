@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: agent_skills/unity_skills
+title: Unity Agent Skills (Animation, Build Pipeline/Size, C# Scripting, Input System, NavMesh, Physics, ScriptableObjects, Tilemap 2D)
+scope:
+    - .agents/skills/unity-animation/
+    - .agents/skills/unity-build-pipeline/
+    - .agents/skills/unity-build-size/
+    - .agents/skills/unity-csharp-scripting/
+    - .agents/skills/unity-input-system/
+    - .agents/skills/unity-navmesh/
+    - .agents/skills/unity-physics/
+    - .agents/skills/unity-scriptableobjects/
+    - .agents/skills/unity-tilemap-2d/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 72cd347d-18af-43c8-ac06-aa24f81cff43
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 08fb46a3-8d70-495e-b6ed-894b3a747b50
+        title: Unity Agent Skills (Animation, Build Pipeline/Size, C# Scripting, Input System, NavMesh, Physics, ScriptableObjects, Tilemap 2D)
+    coding_conventions:
+        id: f0a46655-aa26-459a-bef2-5c4ea6bc13df
+        title: Unity Agent Skills (Animation, Build Pipeline/Size, C# Scripting, Input System, NavMesh, Physics, ScriptableObjects, Tilemap 2D)
+    overview:
+        id: ebc5a6e8-8bef-48e7-9e0e-fe6314f88f82
+        title: Unity Agent Skills (Animation, Build Pipeline/Size, C# Scripting, Input System, NavMesh, Physics, ScriptableObjects, Tilemap 2D)
+    tech_stack:
+        id: 871dfbd5-623d-40df-bc5c-f4004dc811b7
+        title: Unity Agent Skills (Animation, Build Pipeline/Size, C# Scripting, Input System, NavMesh, Physics, ScriptableObjects, Tilemap 2D)

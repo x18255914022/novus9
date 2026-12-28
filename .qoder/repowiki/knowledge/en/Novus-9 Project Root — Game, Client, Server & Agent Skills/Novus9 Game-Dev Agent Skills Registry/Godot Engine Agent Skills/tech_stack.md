@@ -1,0 +1,1 @@
+All skills target **Godot 4.8** (with version notes distinguishing 4.7 behavior), GDScript 2.0 static typing, and .NET 10 / Godot.NET.Sdk for the C# skill; verification helpers are small standalone `.gd` and `.py` scripts run through `godot --headless`.

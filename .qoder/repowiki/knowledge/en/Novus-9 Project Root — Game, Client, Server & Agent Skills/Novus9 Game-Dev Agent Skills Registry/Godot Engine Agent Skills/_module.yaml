@@ -1,0 +1,41 @@
+schema_version: 1
+module_path: agent_skills/godot_skills
+title: Godot Engine Agent Skills
+scope:
+    - .agents/skills/godot-2d-movement/
+    - .agents/skills/godot-3d-essentials/
+    - .agents/skills/godot-animation/
+    - .agents/skills/godot-audio/
+    - .agents/skills/godot-csharp/
+    - .agents/skills/godot-export/
+    - .agents/skills/godot-gdscript/
+    - .agents/skills/godot-gdscript-headless-testing/
+    - .agents/skills/godot-multiplayer/
+    - .agents/skills/godot-nodes-scenes/
+    - .agents/skills/godot-physics/
+    - .agents/skills/godot-resources/
+    - .agents/skills/godot-shaders/
+    - .agents/skills/godot-signals-groups/
+    - .agents/skills/godot-tilemap/
+    - .agents/skills/godot-ui-control/
+    - .agents/skills/performance-optimization/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: dfdd04c2-c00c-4d85-ac91-a410c670afa0
+kk_cards:
+    architecture_design:
+        id: c6d5979e-d299-40fc-974b-3600d49f42d7
+        title: Godot Engine Agent Skills
+    coding_conventions:
+        id: 4d5482a6-7c31-4c59-8433-ae34bdb1d676
+        title: Godot Engine Agent Skills
+    overview:
+        id: 8bbd2518-2fdc-4271-98ce-7e187b272fd6
+        title: Godot Engine Agent Skills
+    tech_stack:
+        id: 096547e0-fd70-4c88-bdc8-6e7e4825eb80
+        title: Godot Engine Agent Skills
+    unique_setup_and_commands:
+        id: 8858fd60-ff32-4c79-9dca-3b6cf2281b28
+        title: Godot Engine Agent Skills

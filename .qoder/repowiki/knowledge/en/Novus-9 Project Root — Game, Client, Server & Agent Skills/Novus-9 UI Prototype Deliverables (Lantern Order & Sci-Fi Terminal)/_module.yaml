@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: deliverables
+title: Novus-9 UI Prototype Deliverables (Lantern Order & Sci-Fi Terminal)
+scope:
+    - deliverables/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: dfa32277-d4d9-4bb0-a052-5f0d1ba9e2e4
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: eef28fc5-c768-4d64-ac23-226c58863ec4
+        title: Novus-9 UI Prototype Deliverables (Lantern Order & Sci-Fi Terminal)
+    coding_conventions:
+        id: 03119ecd-5ef3-4272-b3a0-64a3d2030e42
+        title: Novus-9 UI Prototype Deliverables (Lantern Order & Sci-Fi Terminal)
+    overview:
+        id: 328c480f-89ef-41b0-8565-65482a12f8c4
+        title: Novus-9 UI Prototype Deliverables (Lantern Order & Sci-Fi Terminal)
+    tech_stack:
+        id: f54d7aaf-bc6c-4545-b04b-efba2a57256f
+        title: Novus-9 UI Prototype Deliverables (Lantern Order & Sci-Fi Terminal)
+    unique_setup_and_commands:
+        id: d44bd9f8-3d91-42e7-8fee-3d5f03855036
+        title: Novus-9 UI Prototype Deliverables (Lantern Order & Sci-Fi Terminal)

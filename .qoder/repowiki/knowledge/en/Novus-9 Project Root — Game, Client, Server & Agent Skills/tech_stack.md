@@ -1,0 +1,1 @@
+npm workspaces with Vite-based client/prototype builds, Phaser 3 + Express+WebSocket+SQLite runtime pair, Python art pipeline, and shared TypeScript across server/client for game state and simulation.

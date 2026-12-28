@@ -1,0 +1,6 @@
+- Every `SKILL.md` opens with a YAML-style front-matter block containing `name:` and a single-line `description: >` used as the skill ID and summary.
+- Skills explicitly declare which engine version they target (`Targets **UE 5.9**`) and cross-reference peer skill IDs in `## Related skills` instead of embedding duplicated content.
+- Workflow steps are ordered 1..N and begin by reading `EngineAssociation` from the `.uproject`, then extend existing project conventions rather than introducing new ones.
+- `Verify` sections enumerate concrete commands (compile, `DataValidation`, functional automation tests) the executor actually ran, distinguishing editor-needed checks from headless ones.
+- `Gotchas` entries pair each symptom with its root cause (e.g. context not added before possession, missing `EnhancedInput` in `Build.cs`, GC-collected raw pointers), not generic advice.
+- `Version notes` record the engine release date reviewed, note that shipped examples follow 5.8 documentation, and list per-release changes (5.8 / 5.9) relevant to the subsystem.

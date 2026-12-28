@@ -1,0 +1,5 @@
+- Each skill declares its identity and routing constraints through YAML front-matter at the top of SKILL.md, including `name` and a `description` summary used by the agent router.
+- Publishing flows are structured consistently: When to use → Workflow steps → Patterns → Verify commands → Gotchas → Version notes with last-verified date.
+- The main SKILL.md keeps high-level guidance while pushing platform-specific flags and CI detail into a sibling `references/` file (e.g. `butler-ci.md`, `steampipe-build-scripts.md`).
+- Executable helpers live under `scripts/` alongside the skill doc and are invoked by documented shell invocations in the Skill's Patterns section rather than imported programmatically.
+- CLI entry points report success/failure via POSIX exit codes (0 = ok, 1 = errors, 2 = usage) with a strict mode that elevates warnings to failures for CI gating.

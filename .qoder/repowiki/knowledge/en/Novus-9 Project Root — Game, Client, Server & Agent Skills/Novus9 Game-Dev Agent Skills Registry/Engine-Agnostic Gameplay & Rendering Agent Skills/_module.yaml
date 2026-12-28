@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: agent_skills/framework_agnostic_systems
+title: Engine-Agnostic Gameplay & Rendering Agent Skills
+scope:
+    - .agents/skills/game-feel/
+    - .agents/skills/game-ui-ux/
+    - .agents/skills/game-visuals/
+    - .agents/skills/physics-tuning/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 058ef4af-1420-47f0-9ce2-0d815e6bc9a1
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 499a3bd2-7d37-431a-b519-fa294195554f
+        title: Engine-Agnostic Gameplay & Rendering Agent Skills
+    coding_conventions:
+        id: a70bcedd-8e2b-4b83-9681-a9bbe1a3ade7
+        title: Engine-Agnostic Gameplay & Rendering Agent Skills
+    overview:
+        id: f4e4617b-756f-46fa-8119-75fb5f502036
+        title: Engine-Agnostic Gameplay & Rendering Agent Skills
+    tech_stack:
+        id: 5b169a23-7c2c-45ec-97f9-e2cf3de631f0
+        title: Engine-Agnostic Gameplay & Rendering Agent Skills

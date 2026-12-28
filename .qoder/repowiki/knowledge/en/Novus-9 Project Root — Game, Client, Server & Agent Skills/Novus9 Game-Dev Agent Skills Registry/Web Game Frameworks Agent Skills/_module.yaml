@@ -1,0 +1,34 @@
+schema_version: 1
+module_path: agent_skills/web_game_frameworks
+title: Web Game Frameworks Agent Skills
+scope:
+    - .agents/skills/phaser-arcade-physics/
+    - .agents/skills/phaser-core/
+    - .agents/skills/pixijs-rendering/
+    - .agents/skills/threejs-gltf-loading/
+    - .agents/skills/threejs-materials-lighting/
+    - .agents/skills/threejs-scene-setup/
+    - .agents/skills/web-game-playtest/
+source_files: []
+depends_on: []
+related_to:
+    - path: ui_prototypes
+      reason: Phaser skill .agents/skills/phaser-core/ instructs building a Phaser SPA for Novus-9 that matches the ui-prototype-current Vite+React prototype structure.
+kk_module_id: 0237e0d6-6795-46f7-afc8-32e06815bda2
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: a7c09cec-f0ba-456e-aee6-0911dcfb7ff8
+        title: Web Game Frameworks Agent Skills
+    coding_conventions:
+        id: 6821b8f1-494f-466d-b123-a9c5ba5c45a6
+        title: Web Game Frameworks Agent Skills
+    overview:
+        id: 623720d9-7434-4bf7-a1cd-561206921989
+        title: Web Game Frameworks Agent Skills
+    tech_stack:
+        id: 1667225c-b942-4883-b402-59a7e4e8ef59
+        title: Web Game Frameworks Agent Skills
+    unique_setup_and_commands:
+        id: d6ae0ba2-c6b8-423f-a688-ed2dc0e530a1
+        title: Web Game Frameworks Agent Skills

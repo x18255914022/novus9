@@ -1,0 +1,11 @@
+Entry point `src/index.ts` constructs an `AppContext` (SQLite `Db`, `ServerConfig`, `Rng`, `now`, `Hub`, `TokenBucket`), wires Express via `createApp(ctx)`, starts the `ws` broadcast hub, bootstraps seasons, and runs a 30s tick interval that publishes messages to the hub.
+
+Layering inside the module:
+- HTTP layer (`app.ts`) declares Express routes: `/api/auth`, `/api/state`, `/api/mine`, and others. A body parser middleware (`express.json({ limit: '64kb' })`) is applied globally. An `/api` router middleware authenticates requests by extracting the Bearer token from the Authorization header and resolving it to a playerId via `repo.playerIdByToken`, attaching `playerId`/`token` onto `req`.
+- Auth layer (`auth.ts`) verifies Telegram WebApp init data and VK app signatures using HMAC-SHA256 against secrets in `config`, enforces `AUTH_MAX_AGE_MS`, and on first login creates a player + session; returns a random 32-byte session token stored in `sessions`.
+- Persistence layer (`db.ts`) opens a WAL-enabled better-sqlite3 connection and performs one-shot DDL schema creation plus migration of legacy columns into `players`, `structures`, `veins`, etc. The ORM-adjacent helpers live in `repo.ts` (`load/save/newId/playerIdByToken`).
+- Rate limiting (`limiter.ts`) implements an in-process `TokenBucket` keyed per playerId with periodic pruning of stale buckets.
+- Real-time (`ws.ts`) attaches a `WebSocketServer` on `/ws` and exposes a `Hub` interface with `broadcast(message)` and `add()`, used by season ticks.
+- Gameplay domain files are split by subsystem: `season.ts`/`seasonTick.ts` handle seasons, `chipwar.ts` handles chip wars windows, `factions.ts` holds faction pots, `desant.ts` generates tokens, `config.ts` maps env vars to `ServerConfig`, and `index.ts` orchestrates them.
+
+Dependency direction is unidirectional: `index → app → {auth, repo, db, limiter, season, seasonTick, ws, config, factions, chipwar, desant}`; `app.ts` only imports domain helpers and the shared constants/types from `@novus/shared`. Build manifest `package.json` uses ESM (`"type": "module"`) with scripts `dev` (tsx watch) and `start` (tsx); runtime deps are `express`, `better-sqlite3`, `ws`, and the monorepo package `@novus/shared`.

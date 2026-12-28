@@ -1,0 +1,1 @@
+Node.js backend for the Novus idle mining game — Express REST API plus WebSocket broadcast hub backed by a single SQLite database, with platform authentication and per-player tap rate limiting.

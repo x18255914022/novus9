@@ -1,0 +1,1 @@
+Skill manifests are plain Markdown with a YAML frontmatter block consumed by the agents framework; `roblox-simulator-economy` pins `Lune 0.11.2` for running its Luau pacing calculator and `Luau 0.750`; `roblox-luau` pinpoints tool versions (Rojo 7.7.1, selene 0.33.0, luau-lsp 1.71.0).

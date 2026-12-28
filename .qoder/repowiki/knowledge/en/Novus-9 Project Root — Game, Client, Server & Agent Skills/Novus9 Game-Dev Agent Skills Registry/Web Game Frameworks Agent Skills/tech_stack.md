@@ -1,0 +1,1 @@
+Skill authoring uses Markdown YAML frontmatter consumed by the agent platform. The playtest skill depends on Node.js 22+ and Playwright 1.66 (verified with Node 24) and drives real Chromium/Chrome/Edge browsers against either local HTML files or loopback dev servers.

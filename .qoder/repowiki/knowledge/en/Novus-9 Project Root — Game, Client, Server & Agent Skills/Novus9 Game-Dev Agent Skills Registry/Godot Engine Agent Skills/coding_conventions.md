@@ -1,0 +1,5 @@
+- Every SKILL.md opens with a YAML front-matter block declaring `name` and a one-sentence `description` that lists the problem it solves and explicitly names sibling skills NOT to use.
+- Document structure is uniform across skills: `When to use`, numbered `Workflow` steps ending in a verification checklist, numbered `Patterns` with full code blocks, a `Gotchas` section for failure diagnostics, `References`, `Related skills`, and a `Version notes` footer.
+- Verification steps call Godot headlessly with `godot --headless --path <project>` and pipe stdout/stderr into `run.log`, then grep for `^ *SCRIPT ERROR|^ERROR:` to fail loudly instead of relying on exit codes.
+- Verification uses bundled `assets/*.gd` checkers (compile check, scene check, frame stats) rather than ad-hoc scripts, so each skill carries its own reproducible smoke test.
+- Skills cross-reference each other only through their `Related skills` list using the same `godot-` prefixed slug they declare as `name`, avoiding absolute paths.

@@ -1,0 +1,1 @@
+`ui-prototype/` opens via double-clicking `index.html` or `python -m http.server 8765 --bind 127.0.0.1 --directory ui-prototype`. `ui-prototype-current/` requires `npm install` then `npm run dev` (port 8765); production build with `npm run build` → `dist/`, preview with `npm run preview` (note: Windows built-in `.js` MIME serves as `text/plain`, so use a proper server).

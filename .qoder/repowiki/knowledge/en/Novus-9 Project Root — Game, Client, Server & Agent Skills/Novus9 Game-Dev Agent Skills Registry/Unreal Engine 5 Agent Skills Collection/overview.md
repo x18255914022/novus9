@@ -1,0 +1,1 @@
+Authoring skills for UE5 gameplay subsystems — Behavior Trees, Blueprints, C++ gameplay, Enhanced Input, Niagara and Packaging — scoped to engine 5.9.

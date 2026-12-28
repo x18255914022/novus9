@@ -1,0 +1,11 @@
+{
+  "requests": [
+    {
+      "prompt": "A horizontal strip of 5 separate ore chunk icons in a row, equal spacing: red, blue, green, dark grey, golden rare; crisp pixel art, limited palette, transparent background, no text, no frames",
+      "aspect_ratio": "3:1",
+      "area": "2K",
+      "output_format": "png",
+      "output_file": "ore.png"
+    }
+  ]
+}

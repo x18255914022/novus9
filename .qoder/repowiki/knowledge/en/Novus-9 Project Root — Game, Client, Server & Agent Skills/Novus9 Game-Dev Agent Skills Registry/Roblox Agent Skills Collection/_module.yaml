@@ -1,0 +1,33 @@
+schema_version: 1
+module_path: agent_skills/roblox_skills
+title: Roblox Agent Skills Collection
+scope:
+    - .agents/skills/roblox-characters/
+    - .agents/skills/roblox-datastores/
+    - .agents/skills/roblox-luau/
+    - .agents/skills/roblox-networking/
+    - .agents/skills/roblox-physics/
+    - .agents/skills/roblox-simulator-economy/
+    - .agents/skills/roblox-studio-workflow/
+    - .agents/skills/roblox-ui/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e2ee2026-edd1-4d2f-bd24-760af1659ae3
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 3f105f3b-edd1-41f0-b398-d38188fa28db
+        title: Roblox Agent Skills Collection
+    coding_conventions:
+        id: c8dc295a-7e99-4028-8d30-868b71fa6ac5
+        title: Roblox Agent Skills Collection
+    overview:
+        id: 7c1de54d-8636-4dc3-9ccf-78071ace70b3
+        title: Roblox Agent Skills Collection
+    tech_stack:
+        id: 3d18feb9-efec-40b5-81a8-c72236ede5f4
+        title: Roblox Agent Skills Collection
+    unique_setup_and_commands:
+        id: bcd99e4e-2b04-440c-9b27-e5804d526a8d
+        title: Roblox Agent Skills Collection

@@ -1,0 +1,4 @@
+- Every skill lives in its own `<name>/` directory with a top-level `SKILL.md` containing YAML front matter (`name`, `description`) followed by human-readable sections.
+- Support material is organised under `references/` (Markdown docs), optionally `assets/` (example code, model JSON), `scripts/` (validation/build helpers), and `agents/openai.yaml` when an agent tooling config is needed.
+- Engine-specific skills name their folders after the engine they target (`godot-*`, `unity-*`, `unreal-*`, `roblox-*`, `phaser-*`, `pixijs-*`, `threejs-*`, plus `bevy-ecs`, `defold-core`, `ebitengine-game`, `love2d-core`, `pygame-core`), while generic techniques use descriptive singular names.
+- Router-based skills reference each other by exact installed folder/namespace name (e.g. `godot-audio`, `unity-physics`, `platformer`) so the host can resolve them from `SKILL.md` without extra configuration.

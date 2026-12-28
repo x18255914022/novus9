@@ -1,0 +1,1 @@
+Two sibling game UI prototypes — a zero-dependency HTML/CSS/JS tap-through and a Vite+React 18 Tailwind version — for the Lantern Order / Новус-9 project.

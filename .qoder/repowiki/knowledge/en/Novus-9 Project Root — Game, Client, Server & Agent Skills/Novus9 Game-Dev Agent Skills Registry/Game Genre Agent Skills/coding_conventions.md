@@ -1,0 +1,6 @@
+- Each SKILL.md begins with YAML front-matter containing `name` and a short `description` block used as the skill identity.
+- Skills document when they should be used vs not used via an explicit 'When to use / When not to use' pair of bullet lists near the top.
+- Design decisions are presented as numbered workflow steps starting from frame-setting through balancing and ending with a 'Check it' checklist of runnable tests.
+- Recurring algorithms are named 'Pattern N' and illustrated with a fenced codeblock of pseudocode describing the core loop or data shape.
+- Deep-dive topics live in `references/<topic>.md` and are linked from the SKILL via a relative path instead of being pasted inline.
+- At the end of every SKILL, a 'Version notes' block records the last verification date plus concrete engine-version citations for API claims.

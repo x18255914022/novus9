@@ -1,0 +1,1 @@
+Each skill embeds the command-line entry points it documents — e.g. `Engine/Build/BatchFiles/Build.bat <Project>Editor Win64 Development -Project=...`, `UnrealEditor-Cmd <Project>.uproject -run=DataValidation -unattended`, and `RunUAT BuildCookRun ...` — so verifying those claims requires the same UE editor/build tools the skill assumes rather than a project-level script.

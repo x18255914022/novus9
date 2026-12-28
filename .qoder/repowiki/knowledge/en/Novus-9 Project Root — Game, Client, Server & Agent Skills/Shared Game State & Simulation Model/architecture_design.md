@@ -1,0 +1,10 @@
+The package `@novus/shared` is a pure TypeScript ESM library (`noEmit`) whose barrel `src/index.ts` re-exports domain types, constants, palette/RNG helpers, `asteroid/`, and all `sim/*` modules — including the newly added `sim/week`.
+
+Internal layering:
+- Root files `types.ts`, `config.ts`, `palette.ts`, `rng.ts` provide shared interfaces, numeric balance tables (quotas, build costs, weapon stats, vein data, asteroid constants), color maps, and the `Rng` contract.
+- `asteroid/` exposes the FNV-1a seed hash, shape generator producing outline/craters/nodes/heightAt, plus the golden-angle fallback placement in `nodes.ts`; tests mirror it one-to-one under `test/asteroid.test.ts`.
+- `sim/base.ts` defines the `PlayerState` record and initialisation helper; `sim/state.ts` derives the canonical create seed from config + daily + veins. Feature modules under `sim/` expose pure state transformers that import each other inward only (e.g. `processor` → `enhancers` + `timers`).
+- New `sim/week.ts` centralises UTC-based weekly calendar math: `weekdayOf` (Mon=0..Sun=6), `colorDayOf`, `isRareDay` (Fri ×1.5 rare ore), `isSunday`, `microSeasonIndexOf` anchored to Sat 17:00 UTC, plus the multiplier family `baseOreMultiplier` (color day ×2, Sunday ×1.25), `rareChanceMultiplier`, and `contributionMultiplier` (winner ×1.25 on Sunday). It reads only `../config` constants (`DAY_MS`, `WEEK_MS`, `COLOR_DAY_BY_WEEKDAY`, `COLOR_DAY_MULT`, `SUNDAY_BASE_MULT`, `RARE_DAY_MULT`, `WINNER_CONTRIBUTION_MULT`, `MICROSEASON_ANCHOR_MS`, `WEEKDAY_OFFSET`) and re-exports nothing but the weekday/multiplier primitives, giving `sim/mining.ts`, `sim/megavein.ts`, and `sim/base.ts` a single source of weekly multipliers.
+- Tests under `test/` mirror every simulated module one-to-one (including the new `week.test.ts`) and drive them against a seeded RNG to assert determinism and invariant bounds.
+
+Dependency direction is strictly `index.ts` → leaf modules → `types`/`config`; no sibling imports except through established routes. Asteroids depend only on `config.ts`, `rng.ts`, and `asteroid-nodes.ts`.
