@@ -1,68 +1,52 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   ALL_COLORS,
-  MAX_TAP_BATCH,
   ORE_LEVELS,
   PROCESS_BATCH,
   PROCESSOR_BRANCHES,
   STRUCTURES,
   WEAPONS,
   acceptCommand,
-  applyMegaHit,
-  applyMegaMiss,
-  applyTapCredited,
-  asteroidNodeCount,
-  asteroidSeed,
   claimCommand,
   claimDailyContract,
   commandSlots,
-  consumeAnyVein,
-  consumeVein,
   dailyYield,
   equipEnhancer,
-  megaVeinActive,
   mergeEnhancers,
   oreKey,
   processOre,
   radarBlock,
-  rollMegaVein,
-  rollTap,
   scanVein,
-  sendOre,
   setAutoProcess,
   setAutoScan,
   setAutoTap,
   smelt,
   startBuild,
   startDrillInstall,
-  storageCapacity,
-  storageUsed,
-  syncPendingDrill,
-  trackProgress,
   unequipEnhancer,
   upgradeRadar,
-  veinAt,
-  type BaseColor,
   type DailyContractKind,
   type OreColor,
   type OreLevel,
   type PlayerState,
   type ProcessorBranch,
   type Rng,
-  type StructureId,
-  type TapDrop
+  type StructureId
 } from '@novus/shared';
-import { settle, type SettleOptions } from './actions';
+import type { SettleOptions } from './actions';
 import { createAdminRouter } from './admin';
-import { authenticate, type AuthPayload } from './auth';
+import { authenticate, type AuthDeps } from './auth';
 import { isDepositWindow, nextChipWarAt } from './chipwar';
 import type { ServerConfig } from './config';
-import type { Db } from './db';
 import { makeDesantToken } from './desant';
-import { addToPot, read as readFactions } from './factions';
-import { TokenBucket } from './limiter';
-import { load, newId, playerIdByToken, save } from './repo';
-import { ranking, readMicroSeasonState, readSeason } from './season';
+import type { CompetitionService } from './game/competition-service';
+import { PlayerNotFoundError } from './game/errors';
+import type { PlayerService } from './game/player-service';
+import { parseAuthPayload } from './game/validation';
+import type { Logger } from './observability/logger';
+import type { PlayerStore } from './persistence/player-store';
+import type { RateLimiter } from './persistence/rate-limiter';
+import { hashSessionToken, type SessionStore } from './persistence/session-store';
 
 export interface Hub {
   broadcast(message: object): void;
@@ -70,268 +54,218 @@ export interface Hub {
 }
 
 export interface AppContext {
-  db: Db;
+  playerService: PlayerService;
+  competition: CompetitionService;
+  /** Нужен аутентификации (поиск игрока по платформе) и GET /api/desant (чтение без settle). */
+  players: PlayerStore;
+  sessions: SessionStore;
   config: ServerConfig;
-  rng: Rng;
   now: () => number;
+  rng: Rng;
+  newId: () => string;
+  limiter: RateLimiter;
+  /** Отдельный лимитер POST /api/auth (20 запросов/мин на IP). */
+  authLimiter: RateLimiter;
   hub: Hub;
-  limiter: TokenBucket;
+  logger: Logger;
+}
+
+interface AuthedRequest extends Request {
+  playerId?: string;
+  token?: string;
+}
+
+function playerIdOf(req: Request): string {
+  return (req as AuthedRequest).playerId ?? '';
+}
+
+type WrapHandler = (req: Request, res: Response) => Promise<void>;
+
+/** Express 4 не ловит rejected promise: оборачиваем async-обработчики в next(error). */
+function wrap(fn: WrapHandler) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    fn(req, res).catch(next);
+  };
 }
 
 export function createApp(ctx: AppContext): express.Express {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
-  app.post('/api/auth', (req: Request, res: Response) => {
-    const now = ctx.now();
-    try {
-      const result = authenticate(ctx.db, ctx.config, req.body as AuthPayload, now);
-      res.json({ token: result.token, player: result.state, isNew: result.isNew, serverTime: now });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '';
-      if (message === 'faction required' || message === 'invalid faction') {
-        res.status(400).json({ error: message });
+  const authDeps: AuthDeps = {
+    config: ctx.config,
+    players: ctx.players,
+    sessions: ctx.sessions,
+    playerService: ctx.playerService,
+    newId: ctx.newId
+  };
+
+  app.post(
+    '/api/auth',
+    wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+      const allowed = await ctx.authLimiter.take(`auth:${ip}`, 1, now);
+      if (allowed < 1) {
+        res.status(429).json({ error: 'rate limit' });
         return;
       }
-      if (message === 'unauthorized') {
-        res.status(401).json({ error: 'unauthorized' });
+      const parsed = parseAuthPayload(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: 'bad request' });
         return;
       }
-      console.error('auth failed:', error);
-      res.status(500).json({ error: 'server error' });
-    }
-  });
+      try {
+        const result = await authenticate(authDeps, parsed.payload, now);
+        res.json({ token: result.token, player: result.state, isNew: result.isNew, serverTime: now });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        if (message === 'faction required' || message === 'invalid faction') {
+          res.status(400).json({ error: message });
+          return;
+        }
+        if (message === 'unauthorized') {
+          res.status(401).json({ error: 'unauthorized' });
+          return;
+        }
+        ctx.logger.error('auth failed', { error: message });
+        res.status(500).json({ error: 'server error' });
+      }
+    })
+  );
 
   // Админ-роутер монтируется до общего bearer-миддлвара: у него своя проверка токена.
   app.use('/api/admin', createAdminRouter(ctx));
 
-  app.use('/api', (req: Request, res: Response, next) => {
+  async function resolveSession(req: Request, res: Response): Promise<boolean> {
     const header = req.header('authorization') ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-    const playerId = token ? playerIdByToken(ctx.db, token, ctx.now()) : null;
+    if (!token) {
+      res.status(401).json({ error: 'unauthorized' });
+      return false;
+    }
+    const playerId = await ctx.sessions.findPlayerId(hashSessionToken(token), ctx.now());
     if (!playerId) {
       res.status(401).json({ error: 'unauthorized' });
-      return;
+      return false;
     }
-    (req as any).playerId = playerId;
-    (req as any).token = token;
-    next();
-  });
-
-  app.get('/api/state', (req: Request, res: Response) => {
-    const now = ctx.now();
-    const state = settle(load(ctx.db, (req as any).playerId), now, ctx.rng, newId);
-    save(ctx.db, state);
-    res.json({ player: state, serverTime: now });
-  });
-
-  app.post('/api/mine', (req: Request, res: Response) => {
-    const playerId = (req as any).playerId as string;
-    const now = ctx.now();
-    // Тап — это штука: строки, булевы и дробные значения отклоняются, а не приводятся молча.
-    const taps = req.body?.taps as unknown;
-    if (!Number.isInteger(taps) || (taps as number) <= 0 || (taps as number) > MAX_TAP_BATCH) {
-      res.status(400).json({ error: 'bad taps' });
-      return;
-    }
-    const requested = taps as number;
-    // Сколько тапов пачки пришлись на мега-жилу: клиент считает их сам, сервер проверяет лимит.
-    const rawMega: unknown = req.body?.megaHits;
-    let claimedMega = 0;
-    if (rawMega !== undefined) {
-      if (
-        typeof rawMega !== 'number' ||
-        !Number.isInteger(rawMega) ||
-        rawMega < 0 ||
-        rawMega > requested
-      ) {
-        res.status(400).json({ error: 'bad taps' });
-        return;
-      }
-      claimedMega = rawMega;
-    }
-    // Обычные тапы раскладываются по жилам: каждая жила тратит только свои тапы.
-    // Старый клиент без veinTaps тапает по любой найденной жиле по порядку.
-    const rawVeinTaps = req.body?.veinTaps;
-    // Сколько узлов на астероиде игрока: столько номеров жила принимает сервер.
-    const nodeCount = asteroidNodeCount(asteroidSeed(playerId));
-    let claims: { spot: number; left: number }[] | null = null;
-    if (rawVeinTaps !== undefined) {
-      if (!Array.isArray(rawVeinTaps) || rawVeinTaps.length > requested) {
-        res.status(400).json({ error: 'bad taps' });
-        return;
-      }
-      let claimed = 0;
-      const parsed: { spot: number; left: number }[] = [];
-      for (const item of rawVeinTaps as unknown[]) {
-        const spot = (item as { spot?: unknown } | null)?.spot;
-        const count = (item as { count?: unknown } | null)?.count;
-        if (!Number.isInteger(spot) || (spot as number) < 0 || (spot as number) >= nodeCount) {
-          res.status(400).json({ error: 'bad taps' });
-          return;
-        }
-        if (!Number.isInteger(count) || (count as number) <= 0) {
-          res.status(400).json({ error: 'bad taps' });
-          return;
-        }
-        claimed += count as number;
-        parsed.push({ spot: spot as number, left: count as number });
-      }
-      // Каждый тап пачки — либо удар по мега-жиле, либо тап по конкретной жиле.
-      if (claimed + claimedMega !== requested) {
-        res.status(400).json({ error: 'bad taps' });
-        return;
-      }
-      claims = parsed;
-    }
-    let state = settle(load(ctx.db, playerId), now, ctx.rng, newId);
-    const allowed = ctx.limiter.take(playerId, requested, now);
-    if (allowed < requested) {
-      save(ctx.db, state);
-      res.status(429).json({ error: 'rate limit', allowed });
-      return;
-    }
-    const beforeTaps = state;
-    const drops: TapDrop[] = [];
-    let megaLeft = claimedMega;
-    let claimIndex = 0;
-    // Сколько тапов реально дошло до жил: по ним бросается шанс мега-жилы.
-    let performed = 0;
-    for (let i = 0; i < allowed; i++) {
-      // Полное хранилище: тапы не тратят ни жилы, ни мега-жилу и не дают добычи.
-      if (storageUsed(state) >= storageCapacity(state)) break;
-      // Удар по мега-жиле: гарантированная добыча всех базовых руд, редкой руды нет.
-      if (megaLeft > 0 && megaVeinActive(state.megaVein, now)) {
-        const hit = applyMegaHit(state, now);
-        state = hit.state;
-        megaLeft--;
-        drops.push(...hit.drops);
-        performed++;
-        continue;
-      }
-      // Какой жиле принадлежит тап: явный список клиента или любая жила для старых клиентов.
-      let tapped: PlayerState | null = null;
-      // Цвет жилы до списания тапа: цветная жила даёт руду строго своего цвета.
-      let tappedColor: BaseColor | undefined;
-      if (claims) {
-        if (megaLeft > 0) {
-          // Заявленный удар по уже пропавшей мега-жиле становится обычным тапом.
-          megaLeft--;
-          const any = consumeAnyVein(state);
-          tapped = any?.state ?? null;
-          tappedColor = any?.vein.color;
-        } else {
-          while (claimIndex < claims.length && claims[claimIndex].left === 0) claimIndex++;
-          if (claimIndex >= claims.length) break;
-          const claim = claims[claimIndex];
-          claim.left--;
-          const vein = veinAt(state, claim.spot);
-          if (vein) {
-            tapped = consumeVein(state, claim.spot);
-            tappedColor = vein.color;
-          }
-        }
-      } else {
-        const any = consumeAnyVein(state);
-        tapped = any?.state ?? null;
-        tappedColor = any?.vein.color;
-      }
-      // Жилы нет — тап пропускается без добычи.
-      if (!tapped) continue;
-      // В ответ уходит только реально начисленное: при полном хранилище добыча не приходит.
-      const rollState = { ...state, daily: { ...state.daily, taps: state.daily.taps + performed } };
-      const applied = applyTapCredited(tapped, rollTap(tapped, ctx.rng, tappedColor, dailyYield(rollState), now));
-      state = applied.state;
-      drops.push(...applied.drops);
-      // Тап мимо мега-жилы отнимает у неё HP.
-      state = applyMegaMiss(state, now);
-      performed++;
-    }
-    // Дневные счётчики: число реально дошедших тапов и начисленная руда.
-    state = {
-      ...state,
-      daily: { ...state.daily, taps: state.daily.taps + performed, mined: state.daily.mined + drops.reduce((sum, d) => sum + d.amount, 0) }
-    };
-    // Ручные тапы тоже продвигают принятые приказы: прирост считается от состояния до тапов.
-    state = syncPendingDrill(trackProgress(beforeTaps, state));
-    // Мега-жила появляется с шансом на каждый ручной тап, но не чаще одной на игрока.
-    state = rollMegaVein(state, performed, ctx.rng, now, newId);
-    save(ctx.db, state);
-    res.json({ player: state, drops, accepted: allowed, serverTime: now });
-  });
-
-  /** Общий обработчик: загрузить, привести к текущему моменту, применить действие, сохранить. */
-  function act(
-    req: Request,
-    res: Response,
-    apply: (state: PlayerState, body: any, now: number) => PlayerState | { state: PlayerState; data: object } | null,
-    settleOptions: SettleOptions = {}
-  ): void {
-    const playerId = (req as any).playerId as string;
-    const now = ctx.now();
-    const before = settle(load(ctx.db, playerId), now, ctx.rng, newId, settleOptions);
-    const result = apply(before, req.body ?? {}, now);
-    if (!result) {
-      save(ctx.db, before);
-      res.status(400).json({ error: 'invalid action' });
-      return;
-    }
-    const isWrapped = typeof result === 'object' && 'state' in result;
-    const state = isWrapped ? (result as { state: PlayerState }).state : (result as PlayerState);
-    const data = isWrapped ? (result as { data: object }).data : {};
-    // Действие тоже продвигает принятые приказы: прирост считается от состояния до действия.
-    const tracked = syncPendingDrill(trackProgress(before, state));
-    save(ctx.db, tracked);
-    res.json({ player: tracked, ...data, serverTime: now });
+    const authed = req as AuthedRequest;
+    authed.playerId = playerId;
+    authed.token = token;
+    return true;
   }
 
-  app.post('/api/upgrade', (req: Request, res: Response) =>
-    act(req, res, (state, body, now) => {
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    resolveSession(req, res).then(
+      (ok) => {
+        if (ok) next();
+      },
+      (error) => next(error)
+    );
+  });
+
+  app.get(
+    '/api/state',
+    wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      const state = await ctx.playerService.sync(playerIdOf(req), now);
+      res.json({ player: state, serverTime: now });
+    })
+  );
+
+  app.post(
+    '/api/mine',
+    wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      const result = await ctx.playerService.mine(playerIdOf(req), req.body ?? {}, now);
+      if (!result.ok) {
+        if (result.error === 'rate_limited') {
+          res.status(429).json({ error: 'rate limit', allowed: result.allowed });
+          return;
+        }
+        if (result.error === 'not_found') {
+          res.status(401).json({ error: 'unauthorized' });
+          return;
+        }
+        res.status(400).json({ error: 'bad taps' });
+        return;
+      }
+      res.json({ player: result.player, drops: result.drops, accepted: result.accepted, serverTime: now });
+    })
+  );
+
+  /** Общий обработчик действий: тело запроса уходит в apply, результат — в JSON или ошибку. */
+  function actRoute<T = undefined>(
+    apply: (state: PlayerState, body: any, now: number) => { state: PlayerState; data?: T } | PlayerState | null,
+    settleOptions?: SettleOptions
+  ) {
+    return wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      const result = await ctx.playerService.act<T>(
+        playerIdOf(req),
+        now,
+        (state, at) => apply(state, req.body ?? {}, at),
+        settleOptions
+      );
+      if (!result.ok) {
+        if (result.error === 'not_found') {
+          res.status(401).json({ error: 'unauthorized' });
+          return;
+        }
+        res.status(400).json({ error: 'invalid action' });
+        return;
+      }
+      const data = (result.data ?? {}) as object;
+      res.json({ player: result.player, ...data, serverTime: now });
+    });
+  }
+
+  app.post(
+    '/api/upgrade',
+    actRoute((state, body, now) => {
       if (!STRUCTURES.includes(body.structure as StructureId)) return null;
       return startBuild(state, body.structure as StructureId, now);
     })
   );
 
-  app.post('/api/processor/upgrade', (req: Request, res: Response) =>
-    act(req, res, (state, body, now) => {
+  app.post(
+    '/api/processor/upgrade',
+    actRoute((state, body, now) => {
       if (!PROCESSOR_BRANCHES.includes(body.branch as ProcessorBranch)) return null;
       return startBuild(state, `processor-${body.branch}` as 'processor-auto' | 'processor-smelt', now);
     })
   );
 
-  app.post('/api/teleport/send', (req: Request, res: Response) => {
-    const now = ctx.now();
-    if (!isDepositWindow(now)) {
-      res.status(403).json({ error: 'deposit window closed' });
-      return;
-    }
-    const before = settle(load(ctx.db, (req as any).playerId), now, ctx.rng, newId);
-    const seasonInfo = readMicroSeasonState(ctx.db, now);
-    const isWinner = seasonInfo.winnerActive && seasonInfo.winner === before.faction;
-    const after = sendOre(before, Number(req.body?.amount ?? 0), now, isWinner);
-    if (!after) {
-      save(ctx.db, before);
-      res.status(400).json({ error: 'invalid action' });
-      return;
-    }
-    const units = after.deposited - before.deposited;
-    // Котёл и игрок меняются вместе: иначе при сбое записи руда остаётся у игрока, а котёл уже пополнен.
-    let tracked = after;
-    ctx.db.transaction(() => {
-      addToPot(ctx.db, after.faction, units);
-      // Сдача тоже продвигает принятые приказы: прирост считается от состояния до отправки.
-      tracked = syncPendingDrill(trackProgress(before, after));
-      save(ctx.db, tracked);
-    })();
-    const pot = readFactions(ctx.db).find((f) => f.id === tracked.faction)?.pot ?? 0;
-    ctx.hub.broadcast({ type: 'faction', faction: tracked.faction, pot });
-    res.json({ player: tracked, sent: units, serverTime: now });
-  });
+  app.post(
+    '/api/teleport/send',
+    wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      if (!isDepositWindow(now)) {
+        res.status(403).json({ error: 'deposit window closed' });
+        return;
+      }
+      const result = await ctx.playerService.deposit(playerIdOf(req), Number(req.body?.amount ?? 0), now);
+      if (!result.ok) {
+        if (result.error === 'not_found') {
+          res.status(401).json({ error: 'unauthorized' });
+          return;
+        }
+        res.status(400).json({ error: 'invalid action' });
+        return;
+      }
+      ctx.hub.broadcast({ type: 'faction', faction: result.player.faction, pot: result.pot });
+      res.json({ player: result.player, sent: result.sent, serverTime: now });
+    })
+  );
 
-  app.post('/api/teleport/receive-drill', (req: Request, res: Response) => act(req, res, (state, _body, now) => startDrillInstall(state, now)));
+  app.post(
+    '/api/teleport/receive-drill',
+    actRoute((state, _body, now) => startDrillInstall(state, now))
+  );
 
-  app.post('/api/processor/auto', (req: Request, res: Response) =>
-    act(req, res, (state, body, now) => {
+  app.post(
+    '/api/processor/auto',
+    actRoute((state, body, now) => {
       // Смена выбора перезапускает отсчёт авто-переработки: иначе старая метка времени
       // дала бы разовый догоняющий залп попыток за всё прошедшее время.
       if (body.mode === 'auto') return { ...setAutoProcess(state, { mode: 'auto' }), autoProcessAt: now };
@@ -342,8 +276,9 @@ export function createApp(ctx: AppContext): express.Express {
     })
   );
 
-  app.post('/api/smelt', (req: Request, res: Response) =>
-    act(req, res, (state, body) => {
+  app.post(
+    '/api/smelt',
+    actRoute((state, body) => {
       const level = Number(body.level);
       const color = body.color as OreColor;
       const times = body.times === undefined ? 1 : Number(body.times);
@@ -352,81 +287,115 @@ export function createApp(ctx: AppContext): express.Express {
     })
   );
 
-  app.post('/api/daily/claim', (req: Request, res: Response) =>
-    act(req, res, (state, body) => {
+  app.post(
+    '/api/daily/claim',
+    actRoute((state, body) => {
       if (!['mine', 'process', 'deposit'].includes(body.kind)) return null;
       return claimDailyContract(state, body.kind as DailyContractKind);
     })
   );
 
-  app.post('/api/process', (req: Request, res: Response) =>
-    act(req, res, (state, body) => {
+  app.post(
+    '/api/process',
+    actRoute((state, body) => {
       const level = Number(body.level);
       const color = body.color as OreColor;
       if (!ORE_LEVELS.includes(level as OreLevel) || !ALL_COLORS.includes(color)) return null;
       // Меньше партии перерабатывать нечего: без руды действие отклоняется, а не «проходит впустую».
       if ((state.stock[oreKey(level as OreLevel, color)] ?? 0) < PROCESS_BATCH) return null;
-      const result = processOre(state, level as OreLevel, color, ctx.rng, newId);
+      const result = processOre(state, level as OreLevel, color, ctx.rng, ctx.newId);
       return { state: result.state, data: { enhancer: result.enhancer } };
     })
   );
 
-  app.post('/api/merge', (req: Request, res: Response) => act(req, res, (state, body) => mergeEnhancers(state, String(body.a), String(body.b))));
-  app.post('/api/equip', (req: Request, res: Response) =>
-    act(req, res, (state, body) => {
+  app.post(
+    '/api/merge',
+    actRoute((state, body) => mergeEnhancers(state, String(body.a), String(body.b)))
+  );
+  app.post(
+    '/api/equip',
+    actRoute((state, body) => {
       if (!Number.isInteger(body.slot)) return null;
       return equipEnhancer(state, body.slot as number, String(body.id));
     })
   );
-  app.post('/api/unequip', (req: Request, res: Response) => act(req, res, (state, body) => unequipEnhancer(state, String(body.id))));
-  app.post('/api/autotap', (req: Request, res: Response) =>
-    act(req, res, (state, body) => (typeof body.on === 'boolean' ? setAutoTap(state, body.on) : null))
+  app.post(
+    '/api/unequip',
+    actRoute((state, body) => unequipEnhancer(state, String(body.id)))
   );
-  app.post('/api/autoscan', (req: Request, res: Response) =>
+  app.post(
+    '/api/autotap',
+    actRoute((state, body) => (typeof body.on === 'boolean' ? setAutoTap(state, body.on) : null))
+  );
+  app.post(
+    '/api/autoscan',
     // Тумблер применяется до авто-скана: иначе выключение успевало бы потратить энергию на скан.
-    act(req, res, (state, body) => (typeof body.on === 'boolean' ? setAutoScan(state, body.on) : null), { autoScan: false })
+    actRoute((state, body) => (typeof body.on === 'boolean' ? setAutoScan(state, body.on) : null), { autoScan: false })
   );
 
-  app.post('/api/radar', (req: Request, res: Response) => {
-    const playerId = (req as any).playerId as string;
-    const now = ctx.now();
-    // Ручной скан идёт раньше авто-скана: иначе на 2 уровне автоматика потратила бы
-    // энергию и заняла место до нажатия кнопки.
-    const before = settle(load(ctx.db, playerId), now, ctx.rng, newId, { autoScan: false });
-    const block = radarBlock(before);
-    if (block !== null) {
-      save(ctx.db, before);
-      const error = block === 'energy' ? 'not enough energy' : block === 'limit' ? 'max veins' : 'no free spot';
-      res.status(400).json({ error });
-      return;
-    }
-    const after = scanVein(before, ctx.rng, dailyYield(before));
-    if (!after) {
-      save(ctx.db, before);
-      res.status(400).json({ error: 'no free spot' });
-      return;
-    }
-    // Действие тоже продвигает принятые приказы: прирост считается от состояния до радара.
-    const tracked = syncPendingDrill(trackProgress(before, after));
-    save(ctx.db, tracked);
-    res.json({ player: tracked, serverTime: now });
-  });
+  app.post(
+    '/api/radar',
+    wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      let radarError: string | null = null;
+      // Ручной скан идёт раньше авто-скана: иначе на 2 уровне автоматика потратила бы
+      // энергию и заняла место до нажатия кнопки.
+      const result = await ctx.playerService.act(
+        playerIdOf(req),
+        now,
+        (before) => {
+          const block = radarBlock(before);
+          if (block !== null) {
+            radarError = block === 'energy' ? 'not enough energy' : block === 'limit' ? 'max veins' : 'no free spot';
+            return null;
+          }
+          const after = scanVein(before, ctx.rng, dailyYield(before));
+          if (!after) {
+            radarError = 'no free spot';
+            return null;
+          }
+          return after;
+        },
+        { autoScan: false }
+      );
+      if (!result.ok) {
+        if (result.error === 'not_found') {
+          res.status(401).json({ error: 'unauthorized' });
+          return;
+        }
+        res.status(400).json({ error: radarError ?? 'invalid action' });
+        return;
+      }
+      res.json({ player: result.player, serverTime: now });
+    })
+  );
 
-  app.post('/api/radar/upgrade', (req: Request, res: Response) => act(req, res, (state) => upgradeRadar(state)));
+  app.post(
+    '/api/radar/upgrade',
+    actRoute((state) => upgradeRadar(state))
+  );
 
-  app.get('/api/commands', (req: Request, res: Response) => {
-    const playerId = (req as any).playerId as string;
-    const now = ctx.now();
-    const state = settle(load(ctx.db, playerId), now, ctx.rng, newId);
-    save(ctx.db, state);
-    res.json({ player: state, commands: state.commands, slots: commandSlots(state), serverTime: now });
-  });
+  app.get(
+    '/api/commands',
+    wrap(async (req: Request, res: Response) => {
+      const now = ctx.now();
+      const state = await ctx.playerService.sync(playerIdOf(req), now);
+      res.json({ player: state, commands: state.commands, slots: commandSlots(state), serverTime: now });
+    })
+  );
 
-  app.post('/api/commands/accept', (req: Request, res: Response) => act(req, res, (state, body, now) => acceptCommand(state, String(body.id), now)));
-  app.post('/api/commands/claim', (req: Request, res: Response) => act(req, res, (state, body) => claimCommand(state, String(body.id))));
+  app.post(
+    '/api/commands/accept',
+    actRoute((state, body, now) => acceptCommand(state, String(body.id), now))
+  );
+  app.post(
+    '/api/commands/claim',
+    actRoute((state, body) => claimCommand(state, String(body.id)))
+  );
 
-  app.post('/api/buy-weapon', (req: Request, res: Response) =>
-    act(req, res, (state, body) => {
+  app.post(
+    '/api/buy-weapon',
+    actRoute((state, body) => {
       const weapon = WEAPONS.find((w) => w.id === body.weaponId && w.faction === state.faction);
       if (!weapon) return null;
       if (state.weapons.includes(weapon.id) || state.contribution < weapon.cost) return null;
@@ -434,45 +403,70 @@ export function createApp(ctx: AppContext): express.Express {
     })
   );
 
-  app.get('/api/faction', (_req: Request, res: Response) => {
-    res.json({ factions: readFactions(ctx.db), ranking: ranking(ctx.db) });
-  });
+  app.get(
+    '/api/faction',
+    wrap(async (_req: Request, res: Response) => {
+      const [factions, ranking] = await Promise.all([ctx.competition.factions(), ctx.competition.ranking()]);
+      res.json({ factions, ranking });
+    })
+  );
 
-  app.get('/api/season', (_req: Request, res: Response) => {
-    const now = ctx.now();
-    const season = readSeason(ctx.db);
-    res.json({
-      // createdAt — внутренний якорь сервера: наружу отдаём только состояние сезона.
-      season: { state: season.state, startedAt: season.startedAt, endedAt: season.endedAt },
-      ranking: ranking(ctx.db),
-      nextChipWarAt: nextChipWarAt(now),
-      depositOpen: isDepositWindow(now),
-      microSeason: readMicroSeasonState(ctx.db, now),
-      serverTime: now
-    });
-  });
+  app.get(
+    '/api/season',
+    wrap(async (_req: Request, res: Response) => {
+      const now = ctx.now();
+      const [season, ranking, microSeason] = await Promise.all([
+        ctx.competition.season(),
+        ctx.competition.ranking(),
+        ctx.competition.microSeasonState(now)
+      ]);
+      res.json({
+        // createdAt — внутренний якорь сервера: наружу отдаём только состояние сезона.
+        season: { state: season.state, startedAt: season.startedAt, endedAt: season.endedAt },
+        ranking,
+        nextChipWarAt: nextChipWarAt(now),
+        depositOpen: isDepositWindow(now),
+        microSeason,
+        serverTime: now
+      });
+    })
+  );
 
-  app.get('/api/desant', (req: Request, res: Response) => {
-    if (!ctx.config.desantSecret) {
-      res.status(503).json({ error: 'desant secret not configured' });
-      return;
-    }
-    const season = readSeason(ctx.db);
-    if (season.state === 'pending' || season.startedAt === null) {
-      res.status(409).json({ error: 'season not started', nextChipWarAt: nextChipWarAt(ctx.now()) });
-      return;
-    }
-    const state = load(ctx.db, (req as any).playerId);
-    const rank = ranking(ctx.db).find((r) => r.faction === state.faction)!;
-    const final = season.state === 'ended';
-    res.json({
-      token: makeDesantToken(state, rank, { id: season.startedAt, final }, ctx.config.desantSecret, ctx.now()),
-      place: rank.place,
-      multiplier: rank.multiplier,
-      final,
-      secondGameUrl: ctx.config.secondGameUrl
-    });
-  });
+  app.get(
+    '/api/desant',
+    wrap(async (req: Request, res: Response) => {
+      if (!ctx.config.desantSecret) {
+        res.status(503).json({ error: 'desant secret not configured' });
+        return;
+      }
+      const now = ctx.now();
+      const season = await ctx.competition.season();
+      if (season.state === 'pending' || season.startedAt === null) {
+        res.status(409).json({ error: 'season not started', nextChipWarAt: nextChipWarAt(now) });
+        return;
+      }
+      const stored = await ctx.players.read(playerIdOf(req));
+      if (!stored) {
+        res.status(401).json({ error: 'unauthorized' });
+        return;
+      }
+      const state = stored.state;
+      const [ranking] = await Promise.all([ctx.competition.ranking()]);
+      const rank = ranking.find((r) => r.faction === state.faction);
+      if (!rank) {
+        res.status(409).json({ error: 'season not started', nextChipWarAt: nextChipWarAt(now) });
+        return;
+      }
+      const final = season.state === 'ended';
+      res.json({
+        token: makeDesantToken(state, rank, { id: season.startedAt, final }, ctx.config.desantSecret, now),
+        place: rank.place,
+        multiplier: rank.multiplier,
+        final,
+        secondGameUrl: ctx.config.secondGameUrl
+      });
+    })
+  );
 
   /**
    * Финальный обработчик ошибок: разбор тела запроса — ошибка клиента, всё остальное — ошибка сервера.
@@ -488,7 +482,11 @@ export function createApp(ctx: AppContext): express.Express {
       res.status(413).json({ error: 'payload too large' });
       return;
     }
-    console.error('request failed:', error);
+    if (error instanceof PlayerNotFoundError) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    ctx.logger.error('request failed', { error: error instanceof Error ? error.message : String(error) });
     res.status(500).json({ error: 'server error' });
   });
 

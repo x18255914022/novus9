@@ -1,19 +1,17 @@
-import { spawn } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const Database = require('better-sqlite3');
+const { Client } = require('pg');
 
-const CHROME = process.env.CHROMIUM_PATH ?? '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
 const PORT = 3999;
 const BASE = `http://localhost:${PORT}`;
-/**
- * Файл БД, а не :memory:: фикстуру полного цикла пишет отдельный процесс,
- * пока сервер остановлен (см. seedDrill).
- */
-const DB_FILE = 'apps/server/test/e2e/novus-e2e.sqlite';
+/** База e2e берётся из TEST_DATABASE_URL или DATABASE_URL (без DB_PATH). */
+const DB_URL = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL || '';
 const VIEWPORTS = [
   { width: 360, height: 640 },
   { width: 360, height: 700 },
@@ -34,14 +32,80 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Переменные окружения сервера: PostgreSQL из TEST_DATABASE_URL/DATABASE_URL, без SQLite DB_PATH. */
+function serverEnv() {
+  const { DB_PATH: _legacyDbPath, ...rest } = process.env;
+  return {
+    ...rest,
+    NODE_ENV: 'test',
+    PORT: String(PORT),
+    DATABASE_URL: DB_URL,
+    // Вход без подписи платформы включается только здесь: без него /api/auth ответит 401.
+    ALLOW_DEV_AUTH: '1'
+  };
+}
+
 function startServer() {
   // Node с загрузчиком tsx напрямую: npx добавляет процесс-обёртку, из-за которой сервер
   // переживает kill, а его stdout держит открытым канал дочернего процесса.
   return spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], {
-    // Вход без подписи платформы включается только здесь: без него /api/auth ответит 401.
-    env: { ...process.env, PORT: String(PORT), DB_PATH: DB_FILE, ALLOW_DEV_AUTH: '1' },
+    env: serverEnv(),
     stdio: 'inherit'
   });
+}
+
+/** Накатывает миграции Drizzle в целевую базу: e2e не зависит от ручного db:deploy. */
+function runMigrations() {
+  if (!DB_URL) throw new Error('задайте TEST_DATABASE_URL или DATABASE_URL для e2e');
+  const result = spawnSync(process.execPath, ['--import', 'tsx', 'apps/server/scripts/db-deploy.ts'], {
+    env: serverEnv(),
+    stdio: 'inherit'
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`db:deploy завершился с кодом ${result.status}`);
+}
+
+/**
+ * Выбор Chromium: CHROMIUM_PATH → путь Playwright → автопоиск в кэше браузеров
+ * (Windows/Linux/macOS) → понятная ошибка с подсказкой установить браузер.
+ */
+function resolveChromium() {
+  if (process.env.CHROMIUM_PATH) {
+    if (!existsSync(process.env.CHROMIUM_PATH)) {
+      throw new Error(`CHROMIUM_PATH указывает на несуществующий файл: ${process.env.CHROMIUM_PATH}`);
+    }
+    return process.env.CHROMIUM_PATH;
+  }
+  const expected = chromium.executablePath();
+  if (expected && existsSync(expected)) return expected;
+  const cacheDirs = [];
+  if (process.env.PLAYWRIGHT_BROWSERS_PATH) cacheDirs.push(process.env.PLAYWRIGHT_BROWSERS_PATH);
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) cacheDirs.push(join(process.env.LOCALAPPDATA, 'ms-playwright'));
+  if (process.platform === 'darwin') cacheDirs.push(join(homedir(), 'Library', 'Caches', 'ms-playwright'));
+  cacheDirs.push(join(homedir(), '.cache', 'ms-playwright'));
+  for (const cacheDir of cacheDirs) {
+    if (!existsSync(cacheDir)) continue;
+    const versions = readdirSync(cacheDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^chromium-\d+$/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+    for (const version of versions) {
+      const root = join(cacheDir, version);
+      const candidates = [
+        join(root, 'chrome-win64', 'chrome.exe'),
+        join(root, 'chrome-win', 'chrome.exe'),
+        join(root, 'chrome-win32', 'chrome.exe'),
+        join(root, 'chrome-linux64', 'chrome'),
+        join(root, 'chrome-linux', 'chrome'),
+        join(root, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+        join(root, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+        join(root, 'chrome-mac-x64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium')
+      ];
+      const found = candidates.find((candidate) => existsSync(candidate));
+      if (found) return found;
+    }
+  }
+  throw new Error('Chromium не найден: задайте CHROMIUM_PATH или установите браузер командой bunx playwright install chromium');
 }
 
 /**
@@ -91,37 +155,76 @@ async function stopServer(server) {
   }
 }
 
-function removeDb() {
-  for (const suffix of ['', '-wal', '-shm']) {
-    const path = DB_FILE + suffix;
-    if (existsSync(path)) rmSync(path);
+/**
+ * Фикстура «квота первого уровня выполнена, бур ждёт приёма»: игроку того браузера,
+ * чей devUid лежит в localStorage, выставляются добыча и энергия в players.state (JSONB)
+ * и пересчитанные проекции. Сервер к этому моменту остановлен, поэтому запись не
+ * конкурирует с обработкой запросов.
+ */
+async function seedDrill(devUid) {
+  const client = new Client({ connectionString: DB_URL });
+  await client.connect();
+  try {
+    const found = await client.query('SELECT id, state FROM players WHERE platform = $1 AND platform_uid = $2', ['dev', devUid]);
+    const player = found.rows[0];
+    if (!player) throw new Error(`игрок с devUid ${devUid} не найден в БД`);
+    const now = Date.now();
+    const mined = {};
+    const stock = {};
+    for (const [color, amount] of Object.entries(QUOTA_FIXTURE)) {
+      mined[`1:${color}`] = amount;
+      stock[`1:${color}`] = amount;
+    }
+    const totalMined = Object.values(mined).reduce((sum, amount) => sum + amount, 0);
+    const totalStock = Object.values(stock).reduce((sum, amount) => sum + amount, 0);
+    const state = {
+      ...player.state,
+      pendingDrill: 1,
+      energy: RECEIVE_ENERGY_FIXTURE,
+      energyAt: now,
+      lastCommandAt: now,
+      mined,
+      stock
+    };
+    await client.query(
+      `UPDATE players
+       SET state = $2::jsonb,
+           pending_drill = 1,
+           last_active_at = $3,
+           total_mined = $4,
+           total_stock = $5,
+           rare_mined = $6,
+           mined_by_level = $7::jsonb,
+           stock_by_level = $8::jsonb
+       WHERE id = $1`,
+      [
+        player.id,
+        JSON.stringify(state),
+        now,
+        totalMined,
+        totalStock,
+        mined['1:rare'] ?? 0,
+        JSON.stringify({ '1': totalMined }),
+        JSON.stringify({ '1': totalStock })
+      ]
+    );
+  } finally {
+    await client.end();
   }
 }
 
-/**
- * Фикстура «квота первого уровня выполнена, бур ждёт приёма»: игроку того браузера,
- * чей devUid лежит в localStorage, выставляются добыча и энергия. Сервер к этому моменту
- * остановлен, поэтому запись в файл БД не конкурирует с обработкой запросов.
- */
-function seedDrill(devUid) {
-  const db = new Database(DB_FILE);
+/** Фикстура «бур установлен»: drillReadyAt в прошлом внутри state (JSONB), затем sync поднимет drill. */
+async function setDrillReady(devUid) {
+  const client = new Client({ connectionString: DB_URL });
+  await client.connect();
   try {
-    const player = db.prepare('SELECT id FROM players WHERE platform_uid = ?').get(devUid);
+    const found = await client.query('SELECT id, state FROM players WHERE platform = $1 AND platform_uid = $2', ['dev', devUid]);
+    const player = found.rows[0];
     if (!player) throw new Error(`игрок с devUid ${devUid} не найден в БД`);
-    const now = Date.now();
-    db.transaction(() => {
-      db.prepare('UPDATE players SET pending_drill = 1, energy = ?, energy_at = ?, last_command_at = ? WHERE id = ?').run(
-        RECEIVE_ENERGY_FIXTURE,
-        now,
-        now,
-        player.id
-      );
-      db.prepare('DELETE FROM ore WHERE player_id = ?').run(player.id);
-      const insert = db.prepare('INSERT INTO ore (player_id, level, color, mined, stock) VALUES (?, 1, ?, ?, ?)');
-      for (const [color, amount] of Object.entries(QUOTA_FIXTURE)) insert.run(player.id, color, amount, amount);
-    })();
+    const state = { ...player.state, drillReadyAt: Date.now() - 1 };
+    await client.query('UPDATE players SET state = $2::jsonb WHERE id = $1', [player.id, JSON.stringify(state)]);
   } finally {
-    db.close();
+    await client.end();
   }
 }
 
@@ -269,7 +372,7 @@ async function checkDrillCycle(page, label, getServer, restartServer) {
   if (!devUid) throw new Error(`в localStorage нет devUid при ${label}`);
   await stopServer(getServer());
   try {
-    seedDrill(devUid);
+    await seedDrill(devUid);
   } finally {
     restartServer();
   }
@@ -281,12 +384,7 @@ async function checkDrillCycle(page, label, getServer, restartServer) {
   await page.getByRole('button', { name: /^Установка бура/ }).waitFor({ timeout: 15_000 });
   await stopServer(getServer());
   try {
-    const db = new Database(DB_FILE);
-    try {
-      db.prepare('UPDATE players SET drill_ready_at = ? WHERE platform_uid = ?').run(Date.now() - 1, devUid);
-    } finally {
-      db.close();
-    }
+    await setDrillReady(devUid);
   } finally {
     restartServer();
   }
@@ -305,13 +403,15 @@ async function checkDrillCycle(page, label, getServer, restartServer) {
 }
 
 async function main() {
-  if (!existsSync('apps/client/dist/index.html')) throw new Error('сначала выполните npm run build');
-  removeDb();
+  if (!existsSync('apps/client/dist/index.html')) throw new Error('сначала выполните bun run build');
+  if (!DB_URL) throw new Error('задайте TEST_DATABASE_URL или DATABASE_URL для e2e');
+  const chromePath = resolveChromium();
+  runMigrations();
   let server = startServer();
   let browser = null;
   try {
     await waitForServer(server);
-    browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+    browser = await chromium.launch({ executablePath: chromePath, args: ['--no-sandbox'] });
     for (const [index, viewport] of VIEWPORTS.entries()) {
       const label = `${viewport.width}x${viewport.height}`;
       const page = await browser.newPage({ viewport });
@@ -340,7 +440,6 @@ async function main() {
   } finally {
     await browser?.close().catch(() => {});
     await stopServer(server);
-    removeDb();
   }
 }
 

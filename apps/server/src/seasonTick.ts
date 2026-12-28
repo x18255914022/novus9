@@ -1,5 +1,5 @@
-import type { Db } from './db';
-import { runChipWar, type ClosedMicroSeason, type RankRow } from './season';
+import type { CompetitionService } from './game/competition-service';
+import type { ClosedMicroSeason, RankRow } from './season';
 
 export interface ChipWarMessage {
   type: 'chipwar';
@@ -8,14 +8,14 @@ export interface ChipWarMessage {
 }
 
 /** Один тик сезона: запускает ЧВ и рассылает рейтинг, если ЧВ прошла или сезон закрылся. */
-export function runSeasonTick(
-  db: Db,
+export async function runSeasonTick(
+  competition: CompetitionService,
   now: number,
   broadcast: (message: ChipWarMessage) => void,
   onError: (error: unknown) => void = (error) => console.error('chip war tick failed:', error)
-): void {
+): Promise<void> {
   try {
-    const result = runChipWar(db, now);
+    const result = await competition.runChipWar(now);
     if (result.ran || result.ended) {
       const message: ChipWarMessage = { type: 'chipwar', ranking: result.ranking };
       if (result.microSeason) message.microSeason = result.microSeason;

@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Ночной прогон e2e (03:00 UTC); обычные push/PR ограничиваются check + integration.
+    - cron: '0 3 * * *'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Кэш bun и node_modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+            apps/*/node_modules
+            shared/node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - name: Установка зависимостей
+        run: bun install --frozen-lockfile
+      - name: Проверка типов
+        run: bun run typecheck
+      - name: Модульные тесты (без Postgres)
+        run: bun run test
+      - name: Сборка клиента
+        run: bun run build
+      - name: Сборка админ-дашборда
+        run: bun run build:admin
+
+  integration:
+    name: PostgreSQL integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: novus
+          POSTGRES_PASSWORD: novus
+          POSTGRES_DB: novus
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U novus -d novus"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://novus:novus@localhost:5432/novus
+      TEST_DATABASE_URL: postgres://novus:novus@localhost:5432/novus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Кэш bun и node_modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+            apps/*/node_modules
+            shared/node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - name: Установка зависимостей
+        run: bun install --frozen-lockfile
+      - name: Накат миграций (db:deploy дважды — идемпотентность)
+        run: |
+          bun run --cwd apps/server db:deploy
+          bun run --cwd apps/server db:deploy
+      - name: Интеграционные тесты (*.pg.test.ts)
+        run: bun run test:integration
+
+  e2e:
+    name: e2e smoke (ручной/ночной запуск)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: novus
+          POSTGRES_PASSWORD: novus
+          POSTGRES_DB: novus
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U novus -d novus"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://novus:novus@localhost:5432/novus
+      TEST_DATABASE_URL: postgres://novus:novus@localhost:5432/novus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Кэш bun и node_modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+            apps/*/node_modules
+            shared/node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - name: Установка зависимостей
+        run: bun install --frozen-lockfile
+      - name: Установка Chromium для Playwright
+        run: bunx playwright install --with-deps chromium
+      - name: Сборка клиента
+        run: bun run build
+      - name: e2e smoke
+        run: bun run e2e

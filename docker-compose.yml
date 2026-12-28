@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-novus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-novus}
+      POSTGRES_DB: ${POSTGRES_DB:-novus}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - novus_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-novus} -d ${POSTGRES_DB:-novus}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Небольшой запас под локальную разработку: один процесс игры + админка.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+volumes:
+  novus_pgdata:

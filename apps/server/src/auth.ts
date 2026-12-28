@@ -1,8 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { FACTIONS, type FactionId, type PlayerState } from '@novus/shared';
 import { AUTH_MAX_AGE_MS, type ServerConfig } from './config';
-import type { Db } from './db';
-import { createPlayer, createSession, findPlayerId, load, newId } from './repo';
+import type { PlayerService } from './game/player-service';
+import type { PlayerStore } from './persistence/player-store';
+import { hashSessionToken, type SessionStore } from './persistence/session-store';
 
 export interface AuthPayload {
   platform: 'tg' | 'vk' | 'dev';
@@ -16,6 +17,14 @@ export interface AuthPayload {
 export interface Identity {
   id: string;
   name: string;
+}
+
+export interface AuthDeps {
+  config: ServerConfig;
+  players: PlayerStore;
+  sessions: SessionStore;
+  playerService: PlayerService;
+  newId: () => string;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -73,12 +82,16 @@ export function verifyVk(params: URLSearchParams, secret: string, now: number): 
   return { id: userId, name: name || `Игрок ${userId}` };
 }
 
-export function authenticate(
-  db: Db,
-  config: ServerConfig,
+/**
+ * Вход: проверка подписи платформы, создание игрока при первом входе и сессии.
+ * В sessions хранится только sha256(token); клиенту отдаётся сырой токен.
+ */
+export async function authenticate(
+  deps: AuthDeps,
   payload: AuthPayload,
   now: number
-): { token: string; state: PlayerState; isNew: boolean } {
+): Promise<{ token: string; state: PlayerState; isNew: boolean }> {
+  const { config, players, sessions, playerService, newId } = deps;
   let identity: Identity | null = null;
   if (payload.platform === 'tg') identity = payload.initData ? verifyTelegram(payload.initData, config.tgBotToken, now) : null;
   else if (payload.platform === 'vk') identity = payload.vkParams ? verifyVk(new URLSearchParams(payload.vkParams), config.vkAppSecret, now) : null;
@@ -88,17 +101,19 @@ export function authenticate(
   if (!identity) throw new Error('unauthorized');
 
   const platform = payload.platform;
-  let playerId = findPlayerId(db, platform, identity.id);
+  let playerId = await players.findId(platform, identity.id);
   let isNew = false;
   if (!playerId) {
     const faction = payload.faction;
     if (!faction) throw new Error('faction required');
     if (!FACTIONS.includes(faction)) throw new Error('invalid faction');
     playerId = newId();
-    createPlayer(db, playerId, platform, identity.id, identity.name, faction, now);
+    await playerService.create({ id: playerId, platform, platformUid: identity.id, name: identity.name, faction }, now);
     isNew = true;
   }
   const token = randomBytes(32).toString('hex');
-  createSession(db, token, playerId, now);
-  return { token, state: load(db, playerId), isNew };
+  await sessions.create(playerId, hashSessionToken(token), now);
+  const stored = await players.read(playerId);
+  if (!stored) throw new Error('unauthorized');
+  return { token, state: stored.state, isNew };
 }

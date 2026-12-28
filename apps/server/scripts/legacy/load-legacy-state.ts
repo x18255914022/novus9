@@ -1,4 +1,10 @@
+/**
+ * Замороженная копия старого apps/server/src/repo.ts (SQLite).
+ * Используется ТОЛЬКО скриптом миграции SQLite → PostgreSQL и тестом миграции:
+ * читает старую базу в формате PlayerState. В игровом сервере не импортируется.
+ */
 import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
 import {
   ALL_COLORS,
   ORE_LEVELS,
@@ -20,20 +26,23 @@ import {
   type StructureId,
   type Vein
 } from '@novus/shared';
-import { SESSION_TTL_MS } from './config';
-import type { Db } from './db';
+
+export type LegacyDb = Database.Database;
+
+/** Замороженная копия SESSION_TTL_MS из старого config.ts (30 дней). */
+const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 
 export function newId(): string {
   return randomUUID();
 }
 
-export function findPlayerId(db: Db, platform: string, platformUid: string): string | null {
+export function findPlayerId(db: LegacyDb, platform: string, platformUid: string): string | null {
   const row = db.prepare('SELECT id FROM players WHERE platform = ? AND platform_uid = ?').get(platform, platformUid) as { id: string } | undefined;
   return row?.id ?? null;
 }
 
 export function createPlayer(
-  db: Db,
+  db: LegacyDb,
   id: string,
   platform: string,
   platformUid: string,
@@ -79,7 +88,7 @@ function parseStored<T>(raw: string | null | undefined, fallback: () => T, valid
   }
 }
 
-export function load(db: Db, id: string): PlayerState {
+export function load(db: LegacyDb, id: string): PlayerState {
   const row = db.prepare('SELECT * FROM players WHERE id = ?').get(id) as any;
   if (!row) throw new Error(`player not found: ${id}`);
   const mined: Record<string, number> = {};
@@ -179,7 +188,7 @@ export function load(db: Db, id: string): PlayerState {
   };
 }
 
-export function save(db: Db, state: PlayerState): void {
+export function save(db: LegacyDb, state: PlayerState): void {
   db.transaction(() => {
     const processorReady = (target: BuildTarget) => state.buildReadyAt[target] ?? 0;
     db.prepare(
@@ -240,16 +249,12 @@ export function save(db: Db, state: PlayerState): void {
   })();
 }
 
-export function createSession(db: Db, token: string, playerId: string, now: number): void {
+export function createSession(db: LegacyDb, token: string, playerId: string, now: number): void {
   db.prepare('DELETE FROM sessions WHERE created_at < ?').run(now - SESSION_TTL_MS);
   db.prepare('INSERT INTO sessions (token, player_id, created_at) VALUES (?, ?, ?)').run(token, playerId, now);
 }
 
-/**
- * Ищет игрока по токену сессии. В рабочем коде now передаётся всегда: без него срок
- * жизни сессии не проверяется — так удобно только тестам и служебным вызовам.
- */
-export function playerIdByToken(db: Db, token: string, now?: number): string | null {
+export function playerIdByToken(db: LegacyDb, token: string, now?: number): string | null {
   if (now === undefined) {
     const row = db.prepare('SELECT player_id FROM sessions WHERE token = ?').get(token) as { player_id: string } | undefined;
     return row?.player_id ?? null;
